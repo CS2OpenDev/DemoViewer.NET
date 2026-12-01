@@ -154,7 +154,7 @@ public class RuleLayersTests
     }
 
     [Test]
-    public async Task AUserFileTheScannerCannotRead_SetsTheUserTierAside_WithAnErrorNamingIt()
+    public async Task AUserFileTheScannerCannotRead_IsSkippedAlone_WithAnErrorNamingIt()
     {
         string user = Directory.CreateTempSubdirectory("dv-layers-broken-").FullName;
         try
@@ -168,11 +168,10 @@ public class RuleLayersTests
             RuleConfigLoadResult userOnly = RuleLayers.TryLoadDirectory(user);
             using (Assert.Multiple())
             {
-                await Assert.That(Ids(result)).IsEquivalentTo(Ids(shippedOnly), CollectionOrdering.Matching);
+                await Assert.That(Ids(result)).IsEquivalentTo([.. Ids(shippedOnly), "fine_layer"], CollectionOrdering.Any);
                 await Assert.That(result.Errors.Select(e => e.FilePath)).Contains(broken);
-                await Assert.That(result.Errors.Single(e => e.FilePath == broken).Message).Contains("skipped until");
                 await Assert.That(result.FailedFiles).Contains(broken);
-                await Assert.That(userOnly.Rulesets).IsEmpty();
+                await Assert.That(userOnly.Rulesets.Select(r => r.Id)).IsEquivalentTo(["fine_layer"]);
                 await Assert.That(userOnly.Errors.Select(e => e.FilePath)).Contains(broken);
             }
         }

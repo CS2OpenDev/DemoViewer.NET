@@ -72,7 +72,7 @@ public class CanvasWalkthroughTests
             await Assert.That(Field(text, "enemy_kills", "count")).IsEqualTo("kill");
             await Assert.That(Field(text, "enemy_kills", "match.enemy")).IsEqualTo("true");
             await Assert.That(Field(text, "enemy_kills", "match.headshot")).IsEqualTo("true");
-            await Assert.That(Field(text, "enemy_kills", "where")).IsEqualTo("event.AttackerBlind == true");
+            await Assert.That(Field(text, "enemy_kills", "where")).IsEqualTo("event.AttackerInAir == true");
             await Assert.That(Node(vm, "enemy_kills").Location).IsEqualTo(new Avalonia.Point(520, 140)).Because("the rename carried the drop point");
         }
 

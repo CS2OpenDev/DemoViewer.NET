@@ -12,7 +12,7 @@ stats:
     count: clean_kill
     per: round
     match: { enemy: true, headshot: true }
-    where: event.AttackerBlind == true
+    where: event.AttackerInAir == true
   damage_dealt:
     sum: event.DmgHealth
     on: damage_dealt

@@ -38,8 +38,9 @@ public static class RuleLayers
     /// <summary>
     ///     <see cref="YamlConfigLoader.LoadWithOverlay" /> that survives a user file YamlDotNet cannot scan. The
     ///     scanner throws InvalidOperationException, not YamlException, on an unclosed flow sequence such as
-    ///     <c>ruleset: [</c>, and the engine catches only the latter. The loader reads a folder whole, so the user
-    ///     tier is set aside until the file is fixed, with an error naming it.
+    ///     <c>ruleset: [</c>. CS2DemoKit 0.15 reports that file alone and loads the rest; up to 0.14 the exception
+    ///     escaped the folder load, and if it ever does again the user tier is set aside until the file is fixed,
+    ///     with an error naming it.
     /// </summary>
     /// <param name="shippedDir">The shipped rules folder.</param>
     /// <param name="userDir">The user's rules folder, or null for none.</param>

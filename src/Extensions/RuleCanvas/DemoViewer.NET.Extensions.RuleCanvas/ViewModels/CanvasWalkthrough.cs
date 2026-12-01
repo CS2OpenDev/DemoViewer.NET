@@ -46,7 +46,7 @@ public static class CanvasWalkthrough
         Rename(vm, Node(vm, "new_kill"), "enemy_kills");
         Node(vm, "enemy_kills").FacetToAdd = "enemy";
         Node(vm, "enemy_kills").FacetToAdd = "headshot";
-        Node(vm, "enemy_kills").FacetToAdd = "event.AttackerBlind";
+        Node(vm, "enemy_kills").FacetToAdd = "event.AttackerInAir";
     }
 
     /// <summary>3. The gallery define dropped on enemy_kills, renamed, and gated on round.active by dropping the gate on it.</summary>

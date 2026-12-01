@@ -25,20 +25,21 @@ public class CanvasFaceRowsTests
         CanvasNodeViewModel kills = vm.Nodes.Single(n => n.Id == "round_kills");
         using (Assert.Multiple())
         {
-            await Assert.That(kills.AvailableFacets).Contains("event.AttackerBlind");
+            await Assert.That(kills.AvailableFacets).Contains("event.AttackerInAir");
             await Assert.That(kills.AvailableFacets).Contains("event.Distance");
             await Assert.That(kills.AvailableFacets).DoesNotContain("event.Attacker").Because("a role slot is the binding, not a test");
             await Assert.That(kills.AvailableFacets).DoesNotContain("event.Headshot").Because("the headshot facet already wraps it");
-            await Assert.That(kills.AvailableFacets.ToList().IndexOf("headshot")).IsLessThan(kills.AvailableFacets.ToList().IndexOf("event.AttackerBlind"))
+            await Assert.That(kills.AvailableFacets).DoesNotContain("event.AttackerBlind").Because("the attacker_blind facet already wraps it");
+            await Assert.That(kills.AvailableFacets.ToList().IndexOf("headshot")).IsLessThan(kills.AvailableFacets.ToList().IndexOf("event.AttackerInAir"))
                 .Because("facets first, then the fields");
         }
 
-        kills.FacetToAdd = "event.AttackerBlind";
+        kills.FacetToAdd = "event.AttackerInAir";
         string text = File.ReadAllText(rules.UserPath("player_round"));
         using (Assert.Multiple())
         {
-            await Assert.That(RulesetEdits.Field(text, "round_kills", "where")).IsEqualTo("event.AttackerBlind == true");
-            await Assert.That(text).DoesNotContain("AttackerBlind: true").Because("an event field is never a match facet");
+            await Assert.That(RulesetEdits.Field(text, "round_kills", "where")).IsEqualTo("event.AttackerInAir == true");
+            await Assert.That(text).DoesNotContain("AttackerInAir: true").Because("an event field is never a match facet");
             await Assert.That(kills.FacetToAdd).IsNull();
         }
 

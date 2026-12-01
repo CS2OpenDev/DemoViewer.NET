@@ -225,7 +225,7 @@ public sealed record MatchFacetForm(
     /// <summary>
     ///     Builds the form for one view from the catalog and the node's authored <c>match:</c> bindings.
     /// </summary>
-    /// <param name="catalog">The embedded catalog, normally <see cref="CatalogResource.Load" />.</param>
+    /// <param name="catalog">The embedded catalog, normally <see cref="CatalogResource.Load()" />.</param>
     /// <param name="view">
     ///     The view the node fires on, which is <c>CheckedStat.ResolvedView</c>: the engine's own answer,
     ///     already resolved through <c>on:</c>, a kind argument such as <c>count: kill</c>, and any
