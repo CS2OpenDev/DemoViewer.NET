@@ -29,7 +29,7 @@ public class ExtensionLoaderTests
 
     // At least what the REAL Strat Book manifest requires: the load cases below stage the shipped pack,
     // so a contract below its requiresHost turns every one of them into a compatibility refusal.
-    private static readonly ExtensionHostInfo _host = new(SemVersion.Parse("2.3.0"), null, SemVersion.Parse("0.15.0"));
+    private static readonly ExtensionHostInfo _host = new(SemVersion.Parse("2.3.0"), null, SemVersion.Parse("0.15.1"));
     private static readonly ITrustPolicy _trustAll = new AllTrust();
 
     // ── Discover ─────────────────────────────────────────────────────────────────────────────────
