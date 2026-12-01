@@ -3,6 +3,9 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization.Metadata;
+using DemoViewer.NET.Extensions.StratBook.Services.Portability;
+using DemoViewer.NET.Extensions.StratBook.Services.Teams;
 
 #endregion
 
@@ -42,7 +45,7 @@ public sealed class StratStore
     private const string CalloutsFileName = "callouts.json";
 
     /// <summary>Where <see cref="Delete" /> moves a strat's files, inside its map folder.</summary>
-    private const string TrashFolderName = ".trash";
+    internal const string TrashFolderName = ".trash";
 
     /// <summary>
     ///     The extension-bag field an autosaved working copy carries: the file holds edits not yet
@@ -116,7 +119,7 @@ public sealed class StratStore
     }
 
     // Relative to the store folder, which is the only thing the host resolves paths against.
-    private const string IndexFileName = "index.json";
+    internal const string IndexFileName = "index.json";
 
     /// <summary>Raised through the post delegate after a commit or a delete with the strat's id, or null after a rebuild.</summary>
     public event Action<Guid?>? Changed;
@@ -291,9 +294,30 @@ public sealed class StratStore
                 return StratSaveResult.Failed(moveFailure, issues);
             }
 
+            bool relocated = oldPath is not null && newPath is not null
+                && !string.Equals(oldPath, newPath, StringComparison.OrdinalIgnoreCase);
             if (!AppendHistory(committed, entry))
             {
+                if (relocated)
+                {
+                    MoveLogBack(oldPath!, newPath!);
+                }
+
                 return StratSaveResult.Failed("the history line could not be written", issues);
+            }
+
+            // Only now: until the log has the commit the strat still lives at its old path, where a failed
+            // commit leaves it whole. Best-effort, as the new file is the one the store reads from here on.
+            if (relocated)
+            {
+                try
+                {
+                    _folder!.Delete(oldPath!);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    // Stays behind; the listing takes the path with the log.
+                }
             }
 
             lock (_gate)
@@ -391,23 +415,23 @@ public sealed class StratStore
     {
         lock (_rmwGate)
         {
-            bool removed;
+            bool removed = false;
             string? path;
             lock (_gate)
             {
-                removed = _index.Remove(id) | _memoryStrats.Remove(id) | _memoryHistory.Remove(id);
                 path = _paths.GetValueOrDefault(id);
-                _logHeads.Remove(id);
-                _notes.Remove(id);
-                _unresolved.Remove(id);
             }
 
+            // The files first, the rows after: a move that fails puts back what already moved and leaves the
+            // strat listed, so false means it is still there. Half a delete (the strat in the trash, its log
+            // beside where it was) would be rebuilt from that log at the next start.
             if (path is not null)
             {
                 string folder = Path.GetDirectoryName(path)!;
                 string trash = Path.Combine(folder, TrashFolderName);
                 string stamp =
                     _utcNow().ToString("yyyyMMddTHHmmssZ", System.Globalization.CultureInfo.InvariantCulture);
+                List<(string From, string To)> moved = [];
                 try
                 {
                     foreach (string file in new[] { path, HistoryPathBeside(path) }.Where(_folder!.FileExists)
@@ -422,20 +446,25 @@ public sealed class StratStore
                         }
 
                         _folder.Move(file, target, false);
+                        moved.Add((file, target));
                     }
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                 {
-                    return false;
-                }
+                    if (!MoveBack(moved))
+                    {
+                        // The strat file is in the trash to stay: the strat is gone from here, whatever the
+                        // answer below says about the rest.
+                        Forget(id);
+                    }
 
-                lock (_gate)
-                {
-                    _paths.Remove(id);
+                    return false;
                 }
 
                 removed = true;
             }
+
+            removed |= Forget(id);
 
             if (!removed)
             {
@@ -446,6 +475,37 @@ public sealed class StratStore
         RaiseChanged(id);
         Deleted?.Invoke(id);
         return true;
+    }
+
+    // Under _rmwGate. A delete's moves undone, the last first; false when one would not go back.
+    private bool MoveBack(List<(string From, string To)> moved)
+    {
+        bool all = true;
+        for (int i = moved.Count - 1; i >= 0; i--)
+        {
+            try
+            {
+                _folder!.Move(moved[i].To, moved[i].From, false);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                all = false;
+            }
+        }
+
+        return all;
+    }
+
+    // Everything the store holds in memory about a strat; true when it held any of it.
+    private bool Forget(Guid id)
+    {
+        lock (_gate)
+        {
+            _logHeads.Remove(id);
+            _notes.Remove(id);
+            _unresolved.Remove(id);
+            return _index.Remove(id) | _memoryStrats.Remove(id) | _memoryHistory.Remove(id) | _paths.Remove(id);
+        }
     }
 
     /// <summary>
@@ -631,6 +691,12 @@ public sealed class StratStore
     }
 
     /// <summary>
+    ///     Holds off every write through the store while a session loads a strat and checks it out, so an import's
+    ///     "is it open" test never falls between the two and replaces the file the session has just read.
+    /// </summary>
+    internal Lock.Scope EnterOpen() => _rmwGate.EnterScope();
+
+    /// <summary>
     ///     The session holding a strat, or null. A writer outside the Strat Book (Create Strat From Round, an
     ///     import) applies its ops through it while it is there instead of saving past it.
     /// </summary>
@@ -686,7 +752,7 @@ public sealed class StratStore
     {
         ArgumentNullException.ThrowIfNull(owner);
         string? json = ReadSmallFile(owner.FolderName,
-            _folder is null ? null : Path.Combine(owner.FolderName, BookFileName), _memoryBooks);
+            _folder is null ? null : Path.Combine(owner.FolderName, BookFileName), _memoryBooks, out bool ioFailed);
         StratBook? book;
         try
         {
@@ -697,7 +763,7 @@ public sealed class StratStore
             book = null;
         }
 
-        return book ?? new StratBook { Owner = owner.Clone() };
+        return book ?? new StratBook { Owner = owner.Clone(), StandsInForUnreadable = ioFailed || json is not null };
     }
 
     /// <summary>Writes an owner's book atomically. False on a failed write; never throws for I/O.</summary>
@@ -710,9 +776,20 @@ public sealed class StratStore
             return false;
         }
 
+        string? path = _folder is null ? null : Path.Combine(book.Owner.FolderName, BookFileName);
+        if (StoredIsUnreadable(path, StratJsonContext.Default.StratBook, book.StandsInForUnreadable))
+        {
+            return false;
+        }
+
         string json = JsonSerializer.Serialize(book, StratJsonContext.Default.StratBook);
-        return WriteSmallFile(book.Owner.FolderName,
-            _folder is null ? null : Path.Combine(book.Owner.FolderName, BookFileName), json, _memoryBooks);
+        if (!WriteSmallFile(book.Owner.FolderName, path, json, _memoryBooks))
+        {
+            return false;
+        }
+
+        book.StandsInForUnreadable = false;
+        return true;
     }
 
     /// <summary>An owner's callouts for a map, or an empty table when none is stored or it cannot be read.</summary>
@@ -724,7 +801,7 @@ public sealed class StratStore
         ArgumentException.ThrowIfNullOrEmpty(map);
         string key = owner.FolderName + "/" + map.ToLowerInvariant();
         string? json = ReadSmallFile(key, _folder is null ? null : Path.Combine(FolderIn(owner, map), CalloutsFileName),
-            _memoryCallouts);
+            _memoryCallouts, out bool ioFailed);
         CalloutTable? table;
         try
         {
@@ -735,7 +812,18 @@ public sealed class StratStore
             table = null;
         }
 
-        return table ?? new CalloutTable { Map = map.ToLowerInvariant() };
+        // A hand-edited file can say "aliases": null or list a null entry; no reader of the table expects either.
+        if (table is not null)
+        {
+            table.Aliases = [.. (table.Aliases ?? []).Where(a => a is not null)];
+            if (table.Canonical is { } canonical)
+            {
+                canonical.Names = [.. (canonical.Names ?? []).Where(n => n is not null)];
+            }
+        }
+
+        return table
+            ?? new CalloutTable { Map = map.ToLowerInvariant(), StandsInForUnreadable = ioFailed || json is not null };
     }
 
     /// <summary>
@@ -758,10 +846,104 @@ public sealed class StratStore
 
         table.Map = table.Map.ToLowerInvariant();
         string key = owner.FolderName + "/" + table.Map;
+        string? path = _folder is null ? null : Path.Combine(FolderIn(owner, table.Map), CalloutsFileName);
+        if (StoredIsUnreadable(path, StratJsonContext.Default.CalloutTable, table.StandsInForUnreadable))
+        {
+            return false;
+        }
+
         string json = JsonSerializer.Serialize(table, StratJsonContext.Default.CalloutTable);
-        return WriteSmallFile(key, _folder is null ? null : Path.Combine(FolderIn(owner, table.Map), CalloutsFileName),
-            json,
-            _memoryCallouts);
+        if (!WriteSmallFile(key, path, json, _memoryCallouts))
+        {
+            return false;
+        }
+
+        table.StandsInForUnreadable = false;
+        return true;
+    }
+
+    /// <summary>
+    ///     Moves a merged team's book onto the team that took its id over, since every read here is by the exact
+    ///     owner and nothing lists a tombstoned team again. Each strat moves by an ordinary commit of its owner, so
+    ///     the file and its log relocate together; one open in the Strat Book moves through its session, the single
+    ///     writer. Slot defaults and callouts fold in by the import's rule, the team merged into keeping its own
+    ///     where both have one, as it keeps its own Scouting Report summary; the merged team's file goes once it is
+    ///     folded in cleanly. Cheap when nothing is filed under <paramref name="from" />. UI thread.
+    /// </summary>
+    /// <param name="from">The merged team's id.</param>
+    /// <param name="into">The team that took it over.</param>
+    internal void Rekey(Guid from, Guid into)
+    {
+        StratOwner source = StratOwner.Team(from);
+        StratOwner target = StratOwner.Team(into);
+        foreach (StratIndexEntry entry in Query(source, null, null, null))
+        {
+            PatchOp op = PatchOp.ReplaceOp("/owner/teamId", JsonValue.Create(from.ToString("D")),
+                JsonValue.Create(into.ToString("D")));
+            if (SessionFor(entry.Id) is { } holder)
+            {
+                holder.ApplyUnrecorded(op);
+                holder.Commit("moved with its team's merge");
+                continue;
+            }
+
+            lock (_rmwGate)
+            {
+                if (TryLoad(entry.Id) is not { } loaded)
+                {
+                    continue;
+                }
+
+                // A working copy nobody has open: its edits go into this commit with the move, as SetStatus does.
+                List<PatchOp> ops = [.. PendingOps(loaded)];
+                StratDocument document = WithPending(loaded, false);
+                document.Owner = target.Clone();
+                ops.Add(op);
+                Save(document, ops, "moved with its team's merge");
+            }
+        }
+
+        // In memory the books and callouts are the session's alone, and the import's readers are folder readers.
+        if (_folder is null)
+        {
+            return;
+        }
+
+        string book = Path.Combine(source.FolderName, BookFileName);
+        if (_folder.FileExists(book))
+        {
+            FoldIn(book, ledger => ImportBook(_folder, book, target, ledger));
+        }
+
+        foreach (string mapDir in SafeDirectories(_folder, source.FolderName))
+        {
+            string callouts = Path.Combine(mapDir, CalloutsFileName);
+            if (!Path.GetFileName(mapDir).StartsWith('.') && _folder.FileExists(callouts))
+            {
+                FoldIn(callouts, ledger => ImportCallouts(_folder, callouts, target, ledger));
+            }
+        }
+    }
+
+    // Folds one of a merged team's files in, then deletes it unless the fold reported anything (an unreadable
+    // file on either side, a failed write), which leaves it where it was for the next try.
+    private void FoldIn(string path, Action<ImportLedger> fold)
+    {
+        bool clean = true;
+        fold(new ImportLedger(ImportConflictPolicy.KeepMine, _ => clean = false));
+        if (!clean)
+        {
+            return;
+        }
+
+        try
+        {
+            _folder!.Delete(path);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Folded in already, and a second fold adds nothing.
+        }
     }
 
     /// <summary>Index rows matching every non-null filter, by name.</summary>
@@ -830,6 +1012,684 @@ public sealed class StratStore
         }
 
         RaiseChanged(null);
+    }
+
+    // ── Library Transfer ─────────────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    ///     Folds another machine's strats, books and callouts into this store. Strats are matched by id. One this
+    ///     machine does not have is copied with its log; one it has is left alone when this machine already holds
+    ///     every imported commit, fast-forwarded when its log is a strict prefix of the imported one, and otherwise
+    ///     settled by the policy: keep mine reports it, take imported commits the imported head on top of this
+    ///     machine's log (so nothing here is lost from the history), keep both adds the imported head as a new strat
+    ///     with no history. A strat open in the Strat Book, or deleted here, is left alone and reported. The other
+    ///     machine's team ids are translated through <paramref name="teams" /> in the strat and in every line of its
+    ///     log before anything is compared or written, so the log here reads as this machine would have written it
+    ///     and the next sync, either way, finds the same lines. A strat of a team deleted here is left out.
+    ///     Books gain the slot defaults of epochs they lack and keep their notes; callouts gain the aliases they lack,
+    ///     compared case-insensitively. A second import of the same bundle changes nothing.
+    /// </summary>
+    /// <param name="staged">The bundle's copy of the strats store, laid out as this one; read only.</param>
+    /// <param name="teams">Where each imported team landed, from <c>TeamIdentityService.ImportTeams</c>.</param>
+    /// <param name="ledger">The policy, the report and the counts.</param>
+    public void Import(IExtensionFolder? staged, TeamIdMap teams, ImportLedger ledger)
+    {
+        ArgumentNullException.ThrowIfNull(teams);
+        ArgumentNullException.ThrowIfNull(ledger);
+        if (staged is null)
+        {
+            return;
+        }
+
+        if (_folder is null)
+        {
+            ledger.Report("strats are kept for this session only here, so none were imported");
+            return;
+        }
+
+        foreach (string path in ListFiles(staged, "*" + StratExtension))
+        {
+            if (Guid.TryParse(Path.GetFileName(path)[..^StratExtension.Length], out Guid id))
+            {
+                ImportStrat(staged, path, id, teams, ledger);
+            }
+        }
+
+        foreach (string ownerDir in SafeDirectories(staged, ""))
+        {
+            if (StratOwner.FromFolderName(Path.GetFileName(ownerDir)) is not { } owner)
+            {
+                continue;
+            }
+
+            if (owner.IsTeam && teams.IsDropped(owner.TeamId!.Value))
+            {
+                ledger.Report($"the book of {owner.FolderName} was left out: its team was deleted on this machine");
+                ledger.CountSkipped();
+                continue;
+            }
+
+            StratOwner mapped = MapOwner(owner, teams);
+            ImportBook(staged, Path.Combine(ownerDir, BookFileName), mapped, ledger);
+            foreach (string mapDir in SafeDirectories(staged, ownerDir))
+            {
+                if (!Path.GetFileName(mapDir).StartsWith('.'))
+                {
+                    ImportCallouts(staged, Path.Combine(mapDir, CalloutsFileName), mapped, ledger);
+                }
+            }
+        }
+
+        SaveIndex();
+        RaiseChanged(null);
+    }
+
+    private static IEnumerable<string> SafeDirectories(IExtensionFolder folder, string relativePath)
+    {
+        try
+        {
+            return [.. folder.EnumerateDirectories(relativePath)];
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
+    private static StratOwner MapOwner(StratOwner owner, TeamIdMap teams)
+    {
+        StratOwner mapped = owner.Clone();
+        if (owner.IsTeam)
+        {
+            mapped.TeamId = teams.Map(owner.TeamId!.Value);
+        }
+
+        return mapped;
+    }
+
+    private void ImportStrat(IExtensionFolder staged, string stagedPath, Guid id, TeamIdMap teams,
+        ImportLedger ledger)
+    {
+        string? text;
+        byte[]? logBytes;
+        try
+        {
+            text = FolderText.Read(staged, stagedPath);
+            logBytes = staged.Read(HistoryPathBeside(stagedPath));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            ledger.Report($"strat {id} in the bundle could not be read and was left out: {e.Message}");
+            ledger.CountSkipped();
+            return;
+        }
+
+        if (text is null || ParseImported(text) is not { } incoming || incoming.Id != id)
+        {
+            ledger.Report($"strat {id} in the bundle could not be read and was left out");
+            ledger.CountSkipped();
+            return;
+        }
+
+        List<HistoryEntry> log = ParseHistory(logBytes is null ? [] : DecodeLines(logBytes));
+        // The log is read as a local one is, which lets a JSON null through where a list or a path is expected.
+        // Every step below walks the ops, so a bundle carrying one leaves its strat out instead of ending the import.
+        if (log.Any(e => e.Ops is null || e.Ops.Any(o => o is null || o.Path is null)))
+        {
+            ledger.Report($"'{incoming.Name}' in the bundle has a history that does not replay; it was left out");
+            ledger.CountSkipped();
+            return;
+        }
+
+        if (incoming.Owner.IsTeam && teams.IsDropped(incoming.Owner.TeamId!.Value))
+        {
+            ledger.Report($"'{incoming.Name}' in the bundle was left out: its team was deleted on this machine");
+            ledger.CountSkipped();
+            return;
+        }
+
+        StratOwner owner = MapOwner(incoming.Owner, teams);
+        if ((OwnerProblem(owner) ?? MapProblem(incoming.Map)) is { } problem)
+        {
+            ledger.Report($"'{incoming.Name}' in the bundle was left out: {problem}");
+            ledger.CountSkipped();
+            return;
+        }
+
+        // Never a commit of its own: team ids differ per machine, so a move logged here would be a line the other
+        // machine never has, and every later sync between the two would look like both had changed the strat.
+        bool translated = TranslateTeams(log, teams);
+        if (!incoming.Owner.Equals(owner))
+        {
+            incoming.Owner = owner.Clone();
+            text = Serialize(incoming);
+        }
+
+        lock (_rmwGate)
+        {
+            if (SessionFor(id) is not null)
+            {
+                ledger.Report($"'{incoming.Name}' was open in the Strat Book, so the imported copy was left out");
+                ledger.CountSkipped();
+                return;
+            }
+
+            bool known;
+            string? path;
+            lock (_gate)
+            {
+                known = _index.ContainsKey(id);
+                path = _paths.GetValueOrDefault(id);
+            }
+
+            if (known && path is not null)
+            {
+                ImportKnown(incoming, text, log, owner, ledger);
+            }
+            else if (path is not null)
+            {
+                ledger.Report($"'{incoming.Name}' here could not be read, so the imported copy was left out");
+                ledger.CountSkipped();
+            }
+            else
+            {
+                ImportNew(incoming, text, logBytes, log, translated, owner, ledger);
+            }
+        }
+    }
+
+    // Under _rmwGate. A byte copy, the log first like a commit, so the files stay exactly what the other machine
+    // wrote, a working copy's uncommitted edits included; a log whose team ids were translated is written anew.
+    private void ImportNew(StratDocument incoming, string text, byte[]? logBytes, List<HistoryEntry> log,
+        bool translated, StratOwner owner, ImportLedger ledger)
+    {
+        string folder = FolderIn(owner, incoming.Map);
+        string target = Path.Combine(folder, incoming.Id.ToString("D") + StratExtension);
+        if (ledger.Policy != ImportConflictPolicy.TakeImported
+            && _folder!.FileExists(Path.Combine(folder, TrashFolderName, Path.GetFileName(target))))
+        {
+            ledger.Report($"'{incoming.Name}' was deleted on this machine and was not brought back");
+            ledger.CountSkipped();
+            return;
+        }
+
+        if (!Replays(logBytes, log))
+        {
+            ledger.Report($"'{incoming.Name}' in the bundle has a history that does not replay; it was left out");
+            ledger.CountSkipped();
+            return;
+        }
+
+        try
+        {
+            if (logBytes is not null)
+            {
+                _folder!.WriteAtomic(HistoryPathBeside(target), translated
+                    ? Encoding.UTF8.GetBytes(string.Concat(log.Select(e => LogLine(e) + "\n")))
+                    : logBytes);
+            }
+
+            FolderText.Write(_folder!, target, text);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            ledger.Report($"'{incoming.Name}' could not be written: {e.Message}");
+            ledger.CountSkipped();
+            return;
+        }
+
+        lock (_gate)
+        {
+            _logHeads.Remove(incoming.Id);
+        }
+
+        IndexFile(incoming.Id, target);
+        ledger.CountAdded();
+    }
+
+    // Under _rmwGate.
+    private void ImportKnown(StratDocument incoming, string text, List<HistoryEntry> log, StratOwner owner,
+        ImportLedger ledger)
+    {
+        Guid id = incoming.Id;
+        if (Load(id).Document is not { } local || IsUnresolved(id))
+        {
+            ledger.Report($"'{incoming.Name}' here could not be checked against the imported copy, which was left out");
+            ledger.CountSkipped();
+            return;
+        }
+
+        List<string> mine = [.. History(id).Select(LogLine)];
+        List<string> theirs = [.. log.Select(LogLine)];
+        bool importedPending = IsPending(incoming);
+        if (!importedPending && IsPrefix(theirs, mine))
+        {
+            ledger.CountSkipped();
+            return;
+        }
+
+        if (!IsPending(local) && theirs.Count > mine.Count && IsPrefix(mine, theirs))
+        {
+            FastForward(incoming, text, log, mine.Count, owner, ledger);
+            return;
+        }
+
+        StratDocument? head = HeadOf(incoming, log);
+        if (head is null)
+        {
+            ledger.Report($"'{incoming.Name}' in the bundle has a history that does not replay; it was left out");
+            ledger.CountSkipped();
+            return;
+        }
+
+        head.Owner = owner.Clone();
+        head.Map = head.Map.ToLowerInvariant();
+        StratDocument working = WithPending(local, false);
+        if (JsonNode.DeepEquals(Comparable(working), Comparable(head)))
+        {
+            ledger.CountSkipped();
+            return;
+        }
+
+        ledger.CountConflict();
+        switch (ledger.Policy)
+        {
+            case ImportConflictPolicy.TakeImported:
+                TakeImported(local, working, head, ledger);
+                break;
+            case ImportConflictPolicy.KeepBoth:
+                KeepBoth(head, ledger);
+                break;
+            default:
+                ledger.Report($"kept this machine's '{local.Name}': both machines changed it");
+                break;
+        }
+    }
+
+    // Under _rmwGate. The log only grows: the imported lines past this machine's are appended, then the strat file
+    // is replaced, the order a commit writes them in.
+    private void FastForward(StratDocument incoming, string text, List<HistoryEntry> log, int from,
+        StratOwner owner, ImportLedger ledger)
+    {
+        string? oldPath;
+        lock (_gate)
+        {
+            oldPath = _paths.GetValueOrDefault(incoming.Id);
+        }
+
+        string target = Path.Combine(FolderIn(owner, incoming.Map), incoming.Id.ToString("D") + StratExtension);
+        if (MoveIfRelocated(oldPath, target) is { } moveFailure)
+        {
+            ledger.Report($"'{incoming.Name}' was not updated: {moveFailure}");
+            return;
+        }
+
+        try
+        {
+            for (int i = from; i < log.Count; i++)
+            {
+                _folder!.Append(HistoryPathBeside(target), LogLine(log[i]));
+            }
+
+            FolderText.Write(_folder!, target, text);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            ledger.Report($"'{incoming.Name}' was not fully updated ({e.Message}); the next load re-applies its history");
+        }
+
+        // The log has moved, so the strat lives at the target whether or not the lines above landed. A copy left
+        // on the old map has no log beside it, and the next start would list it next to the real one.
+        if (oldPath is not null && !string.Equals(oldPath, target, StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                _folder!.Delete(oldPath);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // Stays behind, as in Save.
+            }
+        }
+
+        lock (_gate)
+        {
+            _logHeads.Remove(incoming.Id);
+            _paths[incoming.Id] = target;
+        }
+
+        IndexFile(incoming.Id, target);
+        ledger.CountMerged();
+    }
+
+    // Under _rmwGate. This machine's uncommitted edits are committed first, as a revision of their own, then one
+    // commit to the imported head: every earlier state here stays in the history.
+    private void TakeImported(StratDocument local, StratDocument working, StratDocument head, ImportLedger ledger)
+    {
+        IReadOnlyList<PatchOp> pending = PendingOps(local);
+        if (pending.Count > 0 && Save(working, pending, "edits not yet committed here, kept before an import")
+                is { Saved: false } own)
+        {
+            ledger.Report($"kept this machine's '{local.Name}': its own edits could not be committed ({own.Reason})");
+            return;
+        }
+
+        // Revision and modifiedUtc are the entry's, never an op's.
+        head.Revision = working.Revision;
+        head.ModifiedUtc = working.ModifiedUtc;
+        List<PatchOp> ops = [.. StratHistory.Diff(StratHistory.ToNode(working), StratHistory.ToNode(head))];
+        StratSaveResult saved = Save(head, ops, "took the version from another machine");
+        ledger.Report(saved.Saved
+            ? $"'{local.Name}' now holds the imported version; this machine's is in its history"
+            : $"kept this machine's '{local.Name}': the imported version could not be committed ({saved.Reason})");
+    }
+
+    // Under _rmwGate. The copy's id comes from the imported head, so the next import of the same bundle finds it.
+    private void KeepBoth(StratDocument head, ImportLedger ledger)
+    {
+        Guid original = head.Id;
+        Guid copyId = ImportLedger.BesideId(original, Comparable(head).ToJsonString());
+        lock (_gate)
+        {
+            if (_index.ContainsKey(copyId) || _paths.ContainsKey(copyId))
+            {
+                return;
+            }
+        }
+
+        StratDocument copy = head.Clone();
+        copy.Id = copyId;
+        copy.Name = head.Name + " (imported)";
+        copy.Revision = 0;
+        foreach (StratBranch branch in copy.Branches.Where(b => b.Target.StratId == original))
+        {
+            branch.Target.StratId = copyId;
+        }
+
+        StratSaveResult saved = Save(copy, [], "imported beside the strat of the same id");
+        ledger.Report(saved.Saved
+            ? $"both machines changed '{head.Name}'; the imported version was added as '{copy.Name}'"
+            : $"kept this machine's '{head.Name}': the imported version could not be added ({saved.Reason})");
+    }
+
+    // The other machine's team ids in a log, as this machine's: the owner in a whole-document line, an owner line and
+    // a team id line, in the value and in what it displaced. True when any line changed.
+    private static bool TranslateTeams(List<HistoryEntry> log, TeamIdMap teams)
+    {
+        bool changed = false;
+        foreach (PatchOp op in log.SelectMany(e => e.Ops))
+        {
+            op.Value = TranslateTeam(op.Path, op.Value, teams, ref changed);
+            op.From = TranslateTeam(op.Path, op.From, teams, ref changed);
+        }
+
+        return changed;
+    }
+
+    private static JsonNode? TranslateTeam(string path, JsonNode? node, TeamIdMap teams, ref bool changed)
+    {
+        JsonObject? owner = path switch
+        {
+            "" => (node as JsonObject)?["owner"] as JsonObject,
+            "/owner" => node as JsonObject,
+            _ => null
+        };
+
+        if (owner is not null)
+        {
+            owner["teamId"] = TranslateTeamId(owner["teamId"], teams, ref changed);
+            return node;
+        }
+
+        return string.Equals(path, "/owner/teamId", StringComparison.Ordinal)
+            ? TranslateTeamId(node, teams, ref changed)
+            : node;
+    }
+
+    private static JsonNode? TranslateTeamId(JsonNode? id, TeamIdMap teams, ref bool changed)
+    {
+        if (id is not JsonValue value || !value.TryGetValue(out string? text)
+            || !Guid.TryParse(text, out Guid imported))
+        {
+            return id;
+        }
+
+        Guid local = teams.Map(imported);
+        if (local == imported)
+        {
+            return id;
+        }
+
+        changed = true;
+        return JsonValue.Create(local.ToString("D"));
+    }
+
+    // The strat as the other machine last had it: the file, unless a crash left it behind its log.
+    private static StratDocument? HeadOf(StratDocument incoming, List<HistoryEntry> log)
+    {
+        try
+        {
+            return log.Count > 0 && log[^1].Revision > incoming.Revision
+                ? StateAt(log, log.Count - 1)
+                : WithPending(incoming, false);
+        }
+        catch (Exception e) when (e is InvalidOperationException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    // Whether a bundle's log is one a commit could have left: only a torn last line (a crash mid-append) may fail
+    // to parse, since a bad line before it hides a change the later lines build on, and the whole log replays.
+    // A strat copied in with a broken log would open, but its history and later imports of it would not work.
+    private static bool Replays(byte[]? logBytes, List<HistoryEntry> log)
+    {
+        if (logBytes is null)
+        {
+            return true;
+        }
+
+        if (log.Count < DecodeLines(logBytes).Count(l => !string.IsNullOrWhiteSpace(l)) - 1)
+        {
+            return false;
+        }
+
+        try
+        {
+            return log.Count == 0 || StateAt(log, log.Count - 1) is not null;
+        }
+        catch (Exception e) when (e is InvalidOperationException or JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static string LogLine(HistoryEntry entry) =>
+        JsonSerializer.Serialize(entry, StratHistoryJsonContext.Default.HistoryEntry);
+
+    private static bool IsPrefix(List<string> prefix, List<string> of) =>
+        prefix.Count <= of.Count && prefix.Select((line, i) => string.Equals(line, of[i], StringComparison.Ordinal))
+            .All(same => same);
+
+    private static IEnumerable<string> DecodeLines(byte[] bytes) =>
+        Encoding.UTF8.GetString(bytes is [0xEF, 0xBB, 0xBF, ..] ? bytes[3..] : bytes).Split('\n')
+            .Select(l => l.TrimEnd('\r'));
+
+    // An epoch this book lacks gains the imported defaults; the notes stay this machine's unless it has none.
+    private void ImportBook(IExtensionFolder staged, string stagedPath, StratOwner owner, ImportLedger ledger)
+    {
+        if (ReadStaged(staged, stagedPath, StratJsonContext.Default.StratBook, ledger) is not { } incoming)
+        {
+            return;
+        }
+
+        string? json = ReadSmallFile(owner.FolderName, Path.Combine(owner.FolderName, BookFileName), _memoryBooks,
+            out bool ioFailed);
+        StratBook local;
+        try
+        {
+            local = json is null
+                ? ioFailed ? throw new JsonException() : new StratBook { Owner = owner.Clone() }
+                : JsonSerializer.Deserialize(json, StratJsonContext.Default.StratBook) ?? throw new JsonException();
+        }
+        catch (JsonException)
+        {
+            ledger.Report($"the book for {owner.FolderName} here could not be read, so the imported one was left out");
+            ledger.CountSkipped();
+            return;
+        }
+
+        bool take = ledger.Policy == ImportConflictPolicy.TakeImported;
+        bool changed = false;
+        // A strict read still lets a null dictionary value through, and the local file is read leniently.
+        local.SlotDefaults ??= [];
+        foreach ((string epoch, Dictionary<string, string>? slots) in incoming.SlotDefaults)
+        {
+            if (slots is null)
+            {
+                continue;
+            }
+
+            if (!local.SlotDefaults.TryGetValue(epoch, out Dictionary<string, string>? mine) || mine is null)
+            {
+                local.SlotDefaults[epoch] = new Dictionary<string, string>(slots, StringComparer.Ordinal);
+                changed = true;
+            }
+            else if (mine.Count != slots.Count || mine.Except(slots).Any())
+            {
+                ledger.CountConflict();
+                if (take)
+                {
+                    local.SlotDefaults[epoch] = new Dictionary<string, string>(slots, StringComparer.Ordinal);
+                    changed = true;
+                }
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(incoming.Notes)
+            && !string.Equals(local.Notes, incoming.Notes, StringComparison.Ordinal))
+        {
+            bool hasOwn = !string.IsNullOrWhiteSpace(local.Notes);
+            if (hasOwn)
+            {
+                ledger.CountConflict();
+            }
+
+            if (take || !hasOwn)
+            {
+                local.Notes = incoming.Notes;
+                changed = true;
+            }
+        }
+
+        local.Owner = owner.Clone();
+        Settle(changed, json is null, owner, () => SaveBook(local), "book", ledger);
+    }
+
+    // An alias this table lacks is added; one it has, in any case or spacing, keeps its place unless the user asked
+    // for the imported one.
+    private void ImportCallouts(IExtensionFolder staged, string stagedPath, StratOwner owner, ImportLedger ledger)
+    {
+        if (ReadStaged(staged, stagedPath, StratJsonContext.Default.CalloutTable, ledger) is not { } incoming
+            || MapProblem(incoming.Map) is not null)
+        {
+            return;
+        }
+
+        string map = incoming.Map.ToLowerInvariant();
+        string? json = ReadSmallFile(owner.FolderName + "/" + map,
+            Path.Combine(FolderIn(owner, map), CalloutsFileName), _memoryCallouts, out bool ioFailed);
+        CalloutTable local;
+        try
+        {
+            local = json is null
+                ? ioFailed ? throw new JsonException() : new CalloutTable { Map = map }
+                : JsonSerializer.Deserialize(json, StratJsonContext.Default.CalloutTable) ?? throw new JsonException();
+        }
+        catch (JsonException)
+        {
+            ledger.Report($"the callouts for {map} here could not be read, so the imported ones were left out");
+            ledger.CountSkipped();
+            return;
+        }
+
+        // A strict read still lets a null element through a list, and a hand-edited local table can say
+        // "aliases": null; LoadCallouts reads both as nothing, and so does the merge.
+        local.Aliases = [.. (local.Aliases ?? []).Where(a => a is not null)];
+        bool changed = false;
+        foreach (CalloutAlias alias in incoming.Aliases.Where(a =>
+                     a is not null && !string.IsNullOrWhiteSpace(a.Alias)))
+        {
+            // The validator's own key, case and separators folded, so the merged table never holds an alias twice.
+            string key = CalloutResolver.Fold(alias.Alias!);
+            CalloutAlias? mine = local.Aliases.FirstOrDefault(a =>
+                string.Equals(CalloutResolver.Fold(a.Alias ?? ""), key, StringComparison.Ordinal));
+            if (mine is null)
+            {
+                bool primaryTaken = local.Aliases.Any(a =>
+                    a.Primary && string.Equals(a.Place, alias.Place, StringComparison.Ordinal));
+                local.Aliases.Add(new CalloutAlias
+                {
+                    Alias = alias.Alias, Place = alias.Place, Primary = alias.Primary && !primaryTaken
+                });
+                changed = true;
+            }
+            else if (!string.Equals(mine.Place, alias.Place, StringComparison.Ordinal))
+            {
+                ledger.CountConflict();
+                if (ledger.Policy == ImportConflictPolicy.TakeImported)
+                {
+                    mine.Place = alias.Place;
+                    mine.Primary = false;
+                    changed = true;
+                }
+            }
+        }
+
+        if (local.Canonical is null && incoming.Canonical is not null)
+        {
+            local.Canonical = incoming.Canonical;
+            changed = true;
+        }
+
+        Settle(changed, json is null, owner, () => SaveCallouts(owner, local), $"callouts for {map}", ledger);
+    }
+
+    private static void Settle(bool changed, bool added, StratOwner owner, Func<bool> save, string what,
+        ImportLedger ledger)
+    {
+        if (!changed)
+        {
+            ledger.CountSkipped();
+        }
+        else if (!save())
+        {
+            ledger.Report($"the imported {what} of {owner.FolderName} could not be saved");
+        }
+        else if (added)
+        {
+            ledger.CountAdded();
+        }
+        else
+        {
+            ledger.CountMerged();
+        }
+    }
+
+    private static T? ReadStaged<T>(IExtensionFolder staged, string path, JsonTypeInfo<T> type, ImportLedger ledger)
+        where T : class
+    {
+        try
+        {
+            return FolderText.Read(staged, path) is { } json
+                ? JsonSerializer.Deserialize(json, ImportLedger.Strict(type))
+                : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
+        {
+            ledger.Report($"{path} in the bundle could not be read and was left out");
+            return null;
+        }
     }
 
     // Recovery is anchored by position, never by number: a log can hold a revision twice. The file is matched
@@ -1225,6 +2085,13 @@ public sealed class StratStore
                 continue;
             }
 
+            // A delete that moved the strat and could not move its log: deleted, not half-committed.
+            if (_folder.FileExists(Path.Combine(Path.GetDirectoryName(log)!, TrashFolderName,
+                    id.ToString("D") + StratExtension)))
+            {
+                continue;
+            }
+
             List<HistoryEntry> entries;
             try
             {
@@ -1287,18 +2154,37 @@ public sealed class StratStore
                 }
             }
 
+            // The strat file is not touched here: Save and FastForward delete the old one once the log is settled.
             string oldLog = HistoryPathBeside(oldPath);
             if (_folder!.FileExists(oldLog))
             {
                 _folder.Move(oldLog, HistoryPathBeside(newPath), false);
             }
 
-            _folder.Delete(oldPath);
             return null;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             return "the strat could not be moved to its new book or map";
+        }
+    }
+
+    // A relocating commit whose history line did not land: the log returns beside the strat file, which never
+    // left, so the strat is where the store still says it is. Best-effort; a log that will not move back is
+    // found at the next start, which rebuilds the strat from it.
+    private void MoveLogBack(string oldPath, string newPath)
+    {
+        try
+        {
+            string newLog = HistoryPathBeside(newPath);
+            if (_folder!.FileExists(newLog) && !_folder.FileExists(HistoryPathBeside(oldPath)))
+            {
+                _folder.Move(newLog, HistoryPathBeside(oldPath), false);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Stays in the new folder.
         }
     }
 
@@ -1393,8 +2279,10 @@ public sealed class StratStore
         }
     }
 
-    private string? ReadSmallFile(string key, string? path, Dictionary<string, string> memory)
+    // ioFailed: the file may be there and was not read, which null alone would pass off as no file.
+    private string? ReadSmallFile(string key, string? path, Dictionary<string, string> memory, out bool ioFailed)
     {
+        ioFailed = false;
         if (path is null)
         {
             lock (_gate)
@@ -1409,7 +2297,31 @@ public sealed class StratStore
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
+            ioFailed = true;
             return null;
+        }
+    }
+
+    // The loads above answer a fresh book or table for a file that is there and cannot be read, and every caller
+    // changes what it loaded and saves it back. Saving then would replace the stored file with that one change,
+    // so the save is refused while the file is held by another process or does not parse, as it is for a strat.
+    // standIn: what is being saved is such a fresh object. The file may read by now (a sync client let go of
+    // it), and the object still holds none of it, so it is refused for as long as there is a file at all.
+    private bool StoredIsUnreadable<T>(string? path, JsonTypeInfo<T> type, bool standIn) where T : class
+    {
+        if (path is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            return FolderText.Read(_folder!, path) is { } json
+                && (standIn || JsonSerializer.Deserialize(json, type) is null);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return true;
         }
     }
 
@@ -1464,17 +2376,51 @@ public sealed class StratStore
             ? "the map is not a folder name"
             : null;
 
+    // Strict, as an imported file is read: a hand-edited "steps": null would otherwise come back as a document
+    // with a null where every reader expects a list, and throw far from here. It reads as unreadable instead.
     private static StratDocument? Parse(string json)
     {
         try
         {
-            return JsonSerializer.Deserialize(json, StratJsonContext.Default.StratDocument);
+            return JsonSerializer.Deserialize(json, ImportLedger.Strict(StratJsonContext.Default.StratDocument))
+                is { } document && !HasNullElement(document)
+                    ? document
+                    : null;
         }
         catch (JsonException)
         {
             return null;
         }
     }
+
+    private static StratDocument? ParseImported(string json)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize(json, ImportLedger.Strict(StratJsonContext.Default.StratDocument))
+                is { } document && !HasNullElement(document)
+                    ? document
+                    : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    // The strict read stops at the property: "steps": [null] still comes back as a list holding a null, and the
+    // validator, the editor and the exporters walk every one of these lists without a null check. A stroke is
+    // checked no deeper: it is an opaque object this store never looks into.
+    private static bool HasNullElement(StratDocument document) =>
+        HasNull(document.Tags) || HasNull(document.Slots) || HasNull(document.Steps) || HasNull(document.Branches)
+        || HasNull(document.Start?.Positions)
+        || document.Steps.Exists(static step => HasNull(step.Via) || HasNull(step.ViaPoints)
+            || HasNull(step.Positions) || HasNull(step.Strokes) || HasNull(step.Assignments)
+            || HasNull(step.Lurk?.Areas) || HasNull(step.Lurk?.AreaPoints)
+            || (step.Assignments?.Exists(static line => HasNull(line.Via) || HasNull(line.ViaPoints)
+                || HasNull(line.Watch?.Places) || HasNull(line.Watch?.Points)) ?? false));
+
+    private static bool HasNull<T>(List<T>? list) where T : class => list?.Contains(null!) ?? false;
 
     private static List<HistoryEntry> ParseHistory(IEnumerable<string> lines)
     {
@@ -1515,28 +2461,26 @@ public sealed class StratStore
         }
     }
 
-    private List<string> EnumerateFiles(string pattern)
+    private List<string> EnumerateFiles(string pattern) => _folder is null ? [] : ListFiles(_folder, pattern);
+
+    // The same layout in any folder: this store's, or a bundle's copy of one.
+    private static List<string> ListFiles(IExtensionFolder folder, string pattern)
     {
         List<string> files = [];
-        if (_folder is null)
-        {
-            return files;
-        }
-
         try
         {
-            foreach (string ownerDir in _folder.EnumerateDirectories(""))
+            foreach (string ownerDir in folder.EnumerateDirectories(""))
             {
                 if (StratOwner.FromFolderName(Path.GetFileName(ownerDir)) is null)
                 {
                     continue;
                 }
 
-                foreach (string mapDir in _folder.EnumerateDirectories(ownerDir))
+                foreach (string mapDir in folder.EnumerateDirectories(ownerDir))
                 {
                     if (!Path.GetFileName(mapDir).StartsWith('.'))
                     {
-                        files.AddRange(_folder.EnumerateFiles(mapDir, pattern));
+                        files.AddRange(folder.EnumerateFiles(mapDir, pattern));
                     }
                 }
             }

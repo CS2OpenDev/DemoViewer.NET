@@ -249,7 +249,7 @@ public partial class DemoEntry : ObservableObject
         return s.Length == 0 ? map : char.ToUpperInvariant(s[0]) + s[1..];
     }
 
-    private static string FormatSize(long bytes)
+    internal static string FormatSize(long bytes)
     {
         string[] units = ["B", "KB", "MB", "GB", "TB"];
         double v = bytes;
@@ -346,7 +346,9 @@ public sealed class DemoLibraryCacheEntry
 
     public string Path { get; init; } = "";
     public long Size { get; init; }
-    public long ModifiedTicks { get; init; }
+
+    // Set only to follow the file's write time across a time zone change (DemoFileStamp).
+    public long ModifiedTicks { get; set; }
 
     // Tier 1
     public string? Map { get; set; }

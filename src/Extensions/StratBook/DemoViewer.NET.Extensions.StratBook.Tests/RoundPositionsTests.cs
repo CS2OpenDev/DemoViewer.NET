@@ -133,7 +133,7 @@ public class RoundPositionsTests
 
         using (Assert.Multiple())
         {
-            await Assert.That(current).IsEqualTo("ri1;cadence=1;token=1;rf=1;src=pawn;pos=5" + SamplerTerm);
+            await Assert.That(current).IsEqualTo("ri1;cadence=1;token=1;rf=1;src=pawn;pos=6" + SamplerTerm + RoundIndexFingerprint.CapturesTerm);
             await Assert.That(current).Contains($";pos={RoundPositionsDocument.PositionSchema};");
             await Assert.That(store.IsCurrent(Demo, current)).IsFalse();
             await Assert.That(store.Needs(Demo, current)).IsTrue()
@@ -218,6 +218,7 @@ public class RoundPositionsTests
             await Assert.That(positions).IsNotNull();
             await Assert.That(positions!.Fingerprint).IsEqualTo(index.Fingerprint);
             await Assert.That(positions.Demo.StableKey).IsEqualTo(index.Demo.StableKey);
+            await Assert.That(positions.Demo.StableKey).IsEqualTo("");
             await Assert.That(positions.Demo.Sha256).IsEqualTo("abc");
             await Assert.That(positions.Rounds.Single().At(1).Count).IsEqualTo(10);
             await Assert.That(cache.RoundIndexFingerprint(Demo)).IsEqualTo(positions.Fingerprint);
@@ -347,6 +348,60 @@ public class RoundPositionsTests
             RoundIndexOptions.Default, PawnPlaceSource.Instance, [.. Placed(1000), .. Placed(1064)]);
         build.Positions.Demo = new RoundPositionsDemo { StableKey = DemoCacheStore.StableKey(Demo), Sha256 = "abc" };
         return build;
+    }
+
+    private static string WithPlayer(string player) =>
+        new RoundPositionsDocument
+        {
+            Fingerprint = "x", CadenceTicks = 64, Players = [new RoundPositionsPlayer(0, 1, "n")]
+        }.Serialize().Replace("""[0,"1","n"]""", player, StringComparison.Ordinal);
+
+    [Test]
+    [Arguments("""[0,"x","n"]""")]
+    [Arguments("""[0,"-1","n"]""")]
+    [Arguments("""[0,"99999999999999999999999","n"]""")]
+    [Arguments("""[0,7,"n"]""")]
+    [Arguments("""["a","1","n"]""")]
+    public async Task APlayerTupleThatDoesNotRead_IsAFileThatDoesNotParse(string player)
+    {
+        string json = WithPlayer(player);
+        await Assert.That(json).Contains(player);
+        using (Assert.Multiple())
+        {
+            await Assert.That(RoundPositionsDocument.TryDeserialize(json)).IsNull();
+            await Assert.That(RoundPositionsDocument.TryDeserialize(System.Text.Encoding.UTF8.GetBytes(json)))
+                .IsNull();
+            await Assert.That(RoundPositionsDocument.TryDeserialize(WithPlayer("""[0,"76561198000000001","n"]"""))!
+                .Players.Single().SteamId64).IsEqualTo(76561198000000001UL);
+        }
+    }
+
+    // One member of a valid file replaced by what a bundle from elsewhere can carry in its place.
+    [Test]
+    [Arguments("\"demo\":{", "\"demo\":null,\"was\":{")]
+    [Arguments("\"places\":[", "\"places\":null,\"was\":[")]
+    [Arguments("\"places\":[", "\"places\":[null,")]
+    [Arguments("\"rounds\":[", "\"rounds\":null,\"was\":[")]
+    [Arguments("\"rounds\":[", "\"rounds\":[null,")]
+    [Arguments("\"players\":[", "\"players\":null,\"was\":[")]
+    [Arguments("\"players\":[", "\"players\":[null,")]
+    [Arguments("\"ct\":[", "\"ct\":null,\"was\":[")]
+    [Arguments("\"pos\":[", "\"pos\":null,\"was\":[")]
+    [Arguments("\"pos\":[", "\"pos\":[null,")]
+    public async Task AFileCarryingANull_WhereItsShapeHasNone_IsAFileThatDoesNotParse(string member, string broken)
+    {
+        RoundPositionsDocument document = FixtureDocument();
+        document.Players = [new RoundPositionsPlayer(0, 1, "n")];
+        string valid = document.Serialize();
+        string json = valid.Replace(member, broken, StringComparison.Ordinal);
+        await Assert.That(json).Contains(broken);
+        using (Assert.Multiple())
+        {
+            await Assert.That(RoundPositionsDocument.TryDeserialize(valid)).IsNotNull();
+            await Assert.That(RoundPositionsDocument.TryDeserialize(json)).IsNull();
+            await Assert.That(RoundPositionsDocument.TryDeserialize(System.Text.Encoding.UTF8.GetBytes(json)))
+                .IsNull();
+        }
     }
 
     // The round-index-format.md example: round 3 on nuke, two sampled steps, slots on both sides.

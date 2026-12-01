@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using DemoViewer.NET.Extensions.StratBook.Modules.UtilityBook;
 using DemoViewer.NET.Extensions.StratBook.Services.Generated;
+using DemoViewer.NET.Extensions.StratBook.Services.Portability;
 using DemoViewer.NET.Extensions.StratBook.Services.RoundIndex;
 using DemoViewer.NET.Extensions.StratBook.Services.Tags;
 using DemoViewer.NET.Extensions.StratBook.Services.Teams;
@@ -223,7 +224,7 @@ public sealed class StratMiningService : IExtensionResident, IDisposable
 
         if (reload)
         {
-            Load();
+            Reload();
         }
 
         _strats.Deleted += OnStratDeleted;
@@ -390,6 +391,7 @@ public sealed class StratMiningService : IExtensionResident, IDisposable
     {
         IReadOnlyList<RoundSignature> signatures = [];
         IReadOnlyList<MinedPattern> patterns = [];
+        bool mined = false;
         try
         {
             RoundSignatureBuilder.BuildSession? session = null;
@@ -421,6 +423,7 @@ public sealed class StratMiningService : IExtensionResident, IDisposable
                 {
                     signatures = Signatures.Finish(session);
                     patterns = StratMiner.Mine(signatures);
+                    mined = true;
                     Save(patterns);
                 }).ConfigureAwait(false))
             {
@@ -429,7 +432,13 @@ public sealed class StratMiningService : IExtensionResident, IDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            // A file mid-write: the next mine reads it.
+            // A file mid-write: the next mine reads it. A pass that failed before it had patterns has none to
+            // publish, and publishing its empty list would clear the inbox; one that only failed to save them
+            // still shows them.
+            if (!mined)
+            {
+                return;
+            }
         }
 
         Published(signatures, patterns, user);
@@ -461,18 +470,20 @@ public sealed class StratMiningService : IExtensionResident, IDisposable
         {
             IReadOnlyList<RoundSignature> signatures = [];
             IReadOnlyList<MinedPattern> patterns = [];
+            bool mined = false;
             try
             {
                 signatures = Signatures.Build();
                 patterns = StratMiner.Mine(signatures);
+                mined = true;
                 Save(patterns);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
             {
-                // A file mid-write: the next mine reads it.
+                // A file mid-write: the next mine reads it. See MineQueuedAsync for what is published.
             }
 
-            if (!Completed(signatures, patterns, user))
+            if (!Completed(signatures, patterns, user, mined))
             {
                 return;
             }
@@ -517,10 +528,15 @@ public sealed class StratMiningService : IExtensionResident, IDisposable
         return next.Count(p => p.State == GeneratedState.New && !known.Contains(p.Pattern.Key));
     }
 
-    // Publishes a pass; true when another pass was asked for while it ran.
-    private bool Completed(IReadOnlyList<RoundSignature> signatures, IReadOnlyList<MinedPattern> patterns, bool user)
+    // Publishes a pass that has patterns; true when another pass was asked for while it ran.
+    private bool Completed(IReadOnlyList<RoundSignature> signatures, IReadOnlyList<MinedPattern> patterns, bool user,
+        bool mined)
     {
-        Published(signatures, patterns, user);
+        if (mined)
+        {
+            Published(signatures, patterns, user);
+        }
+
         lock (_gate)
         {
             if (!_rerun)
@@ -532,6 +548,82 @@ public sealed class StratMiningService : IExtensionResident, IDisposable
             _rerun = false;
             return true;
         }
+    }
+
+    /// <summary>
+    ///     Folds another machine's choices in: its dismissals join this machine's, and a pattern it promoted is
+    ///     recorded as promoted only when that strat is in the store, so run this after the strats import. A pattern
+    ///     both machines promoted to different strats keeps this machine's strat unless the user asked for the
+    ///     imported one. A second import of the same file changes nothing.
+    /// </summary>
+    /// <param name="staged">The bundle's copy of the extension's own config folder; read only.</param>
+    /// <param name="ledger">The policy, the report and the counts.</param>
+    public void Import(IExtensionFolder? staged, ImportLedger ledger)
+    {
+        ArgumentNullException.ThrowIfNull(ledger);
+        if (ledger.ReadJson<MiningState>(staged, StratMiningFiles.StatePath, _jsonOptions) is not { } incoming)
+        {
+            return;
+        }
+
+        if (incoming.SchemaVersion > StateSchemaVersion || _stateRefused)
+        {
+            ledger.Report(_stateRefused
+                ? $"no Strat Mining choices were imported: {StateProblem}"
+                : $"{StratMiningFiles.StatePath} in the bundle is newer than this build reads; no Strat Mining choices were imported");
+            return;
+        }
+
+        HashSet<Guid> strats = [.. _strats.Index.Select(e => e.Id)];
+        List<string> dismissed;
+        List<KeyValuePair<string, Guid>> promoted = [];
+        lock (_gate)
+        {
+            dismissed = [.. incoming.Dismissed.Where(k => !_state.Dismissed.Contains(k))];
+            foreach ((string key, Guid id) in incoming.Promoted)
+            {
+                if (!strats.Contains(id))
+                {
+                    ledger.CountSkipped();
+                }
+                else if (!_state.Promoted.TryGetValue(key, out Guid mine))
+                {
+                    promoted.Add(new KeyValuePair<string, Guid>(key, id));
+                    ledger.CountAdded();
+                }
+                else if (mine == id)
+                {
+                    ledger.CountSkipped();
+                }
+                else
+                {
+                    ledger.CountConflict();
+                    if (ledger.Policy == ImportConflictPolicy.TakeImported)
+                    {
+                        promoted.Add(new KeyValuePair<string, Guid>(key, id));
+                    }
+                }
+            }
+        }
+
+        if (dismissed.Count == 0 && promoted.Count == 0)
+        {
+            return;
+        }
+
+        for (int i = 0; i < dismissed.Count; i++)
+        {
+            ledger.CountAdded();
+        }
+
+        Mutate(state =>
+        {
+            state.Dismissed.UnionWith(dismissed);
+            foreach ((string key, Guid id) in promoted)
+            {
+                state.Promoted[key] = id;
+            }
+        });
     }
 
     /// <summary>Hides a pattern from the inbox for good, across re-mines.</summary>
@@ -565,20 +657,29 @@ public sealed class StratMiningService : IExtensionResident, IDisposable
 
     /// <summary>
     ///     <see cref="Promote(string, StratOwner, DateTime?)" /> with the build read on the processing queue, for a
-    ///     caller on the UI thread. The save runs back on the caller's context.
+    ///     caller on the UI thread. The save runs back on the caller's context. A mine can publish while the build
+    ///     is read, so the pattern is checked again after it, as a preview is: refused with
+    ///     <see cref="PromoteResult.PatternChanged" /> when the key is gone or no longer has the medoid and rounds
+    ///     the build was of.
     /// </summary>
     /// <param name="key"><see cref="MinedPattern.Key" />.</param>
     /// <param name="owner">The book.</param>
-    public async Task<StratDocument?> PromoteAsync(string key, StratOwner owner)
+    public async Task<PromoteResult> PromoteAsync(string key, StratOwner owner)
     {
         ArgumentNullException.ThrowIfNull(owner);
         if (Patterns.FirstOrDefault(p => p.Pattern.Key == key)?.Pattern is not { } pattern
             || await PreviewAsync(pattern, owner, DateTime.UtcNow) is not { } doc)
         {
-            return null;
+            return new PromoteResult(null, false);
         }
 
-        return Commit(pattern, doc);
+        if (Patterns.FirstOrDefault(p => p.Pattern.Key == key)?.Pattern is not { } current
+            || !SameRounds(pattern, current))
+        {
+            return new PromoteResult(null, true);
+        }
+
+        return new PromoteResult(Commit(current, doc), false);
     }
 
     /// <summary>
@@ -978,17 +1079,21 @@ public sealed class StratMiningService : IExtensionResident, IDisposable
 
     private void Publish(IReadOnlyList<MinedPattern> patterns)
     {
-        MiningState state;
+        // The flags are read under the gate: an import changes the dismissed and promoted sets in place from its
+        // own thread, and holding the reference alone does not keep a lookup off a set being resized. The raise
+        // stays outside, since a handler rebuilds bound rows.
+        IReadOnlyList<DetectedPattern> detected;
         lock (_gate)
         {
-            state = _state;
+            MiningState state = _state;
+            detected =
+            [
+                .. patterns.Select(p => new DetectedPattern(p, state.Dismissed.Contains(p.Key),
+                    state.Promoted.TryGetValue(p.Key, out Guid id) ? id : null))
+            ];
         }
 
-        Patterns =
-        [
-            .. patterns.Select(p => new DetectedPattern(p, state.Dismissed.Contains(p.Key),
-                state.Promoted.TryGetValue(p.Key, out Guid id) ? id : null))
-        ];
+        Patterns = detected;
         Changed?.Invoke();
     }
 
@@ -1010,9 +1115,11 @@ public sealed class StratMiningService : IExtensionResident, IDisposable
             }
         }
 
+        // Posted, as every other raise of Changed is: an import gets here off the UI thread, and the inbox
+        // rebuilds its bound rows in the handler.
         if (publish)
         {
-            Publish([.. Patterns.Select(p => p.Pattern)]);
+            _post(() => Publish([.. Patterns.Select(p => p.Pattern)]));
         }
     }
 
@@ -1025,22 +1132,52 @@ public sealed class StratMiningService : IExtensionResident, IDisposable
         }
     }
 
+    // The constructor's read: nothing is subscribed yet, so the patterns are published where it runs.
     private void Load()
     {
         LoadState();
-        try
+        if (ReadDetected() is { } file)
         {
-            if (_detected?.Read() is { } bytes
-                && JsonSerializer.Deserialize<DetectedFile>(bytes, _jsonOptions) is
-                    { SchemaVersion: CurrentSchemaVersion } file)
+            MinedUtc = file.MinedUtc;
+            Publish(file.Patterns);
+        }
+    }
+
+    // The read after a release. The pack re-attaches its residents inside a queue job, so the files are read
+    // there and the patterns handed to the UI thread like every other raise of Changed: the inbox rebuilds its
+    // bound rows in the handler. Posted behind the release's own clear, so a quick off and on ends with the
+    // patterns and not without them.
+    private void Reload()
+    {
+        lock (_gate)
+        {
+            LoadState();
+        }
+
+        if (ReadDetected() is { } file)
+        {
+            _post(() =>
             {
                 MinedUtc = file.MinedUtc;
                 Publish(file.Patterns);
-            }
+            });
+        }
+    }
+
+    private DetectedFile? ReadDetected()
+    {
+        try
+        {
+            return _detected?.Read() is { } bytes
+                && JsonSerializer.Deserialize<DetectedFile>(bytes, _jsonOptions) is
+                    { SchemaVersion: CurrentSchemaVersion } file
+                    ? file
+                    : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
             // An unreadable detected file is rebuilt by the next mine.
+            return null;
         }
     }
 

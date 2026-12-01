@@ -632,11 +632,12 @@ public sealed class DemoCacheRecord : IJsonOnDeserialized
         AnalysisState != DemoAnalysisState.Failed && !IsAnalysisCurrent(currentFingerprint);
 
     /// <summary>
-    ///     Does this record still describe the file on disk? Size + mtime, exactly as the library cache keys
-    ///     freshness today: cheap, and a content hash is not affordable per reconcile pass.
+    ///     Does this record still describe the file on disk? Size + mtime, as the library cache keys freshness
+    ///     (<see cref="DemoFileStamp" />, so a time zone change is no change): cheap, and a content hash is not
+    ///     affordable per reconcile pass.
     /// </summary>
     public bool MatchesFile(long size, long modifiedTicks) =>
-        Size == size && ModifiedTicks == modifiedTicks;
+        DemoFileStamp.Matches(Size, ModifiedTicks, size, modifiedTicks);
 
     /// <summary>The small always-loaded projection of this record.</summary>
     public DemoCacheIndexEntry ToIndexEntry() => new()
@@ -767,6 +768,14 @@ public sealed class DemoCacheIndexEntry : IJsonOnDeserialized
     [JsonInclude]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     internal List<DemoLocation>? DetachedLocations { get; set; }
+
+    /// <summary>
+    ///     When the row was imported from a transfer bundle (UTC ticks), or null. Set only while no path has
+    ///     listed it since: an orphan with this set is kept for the longer imported grace, and the first path to
+    ///     attach clears it.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? ImportedUtcTicks { get; set; }
 
     /// <summary>True when no path lists this row; see <see cref="OrphanedSinceUtcTicks" />.</summary>
     [JsonIgnore]
@@ -915,7 +924,7 @@ public sealed class DemoCacheIndexEntry : IJsonOnDeserialized
                 || string.Equals(ConfigFingerprint, currentFingerprint, StringComparison.Ordinal)));
 
     public bool MatchesFile(long size, long modifiedTicks) =>
-        Size == size && ModifiedTicks == modifiedTicks;
+        DemoFileStamp.Matches(Size, ModifiedTicks, size, modifiedTicks);
 
     internal DemoCacheIndexEntry Copy() => (DemoCacheIndexEntry)MemberwiseClone();
 

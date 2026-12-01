@@ -29,7 +29,7 @@ public class ExtensionLoaderTests
 
     // At least what the REAL Strat Book manifest requires: the load cases below stage the shipped pack,
     // so a contract below its requiresHost turns every one of them into a compatibility refusal.
-    private static readonly ExtensionHostInfo _host = new(SemVersion.Parse("2.1.0"), null, SemVersion.Parse("0.14.1"));
+    private static readonly ExtensionHostInfo _host = new(SemVersion.Parse("2.3.0"), null, SemVersion.Parse("0.15.0"));
     private static readonly ITrustPolicy _trustAll = new AllTrust();
 
     // ── Discover ─────────────────────────────────────────────────────────────────────────────────
@@ -70,6 +70,32 @@ public class ExtensionLoaderTests
                 await Assert.That(found.Rejected.All(o => !o.UserMessage.Contains(root, StringComparison.Ordinal)
                         && !o.UserMessage.Contains(Path.DirectorySeparatorChar)))
                     .IsTrue();
+            }
+        }
+        finally
+        {
+            Cleanup(root);
+        }
+    }
+
+    // An oversized component is a bad manifest like any other; it must not throw out of Discover, which
+    // runs before the safe-mode return at launch.
+    [Test]
+    public async Task Discover_AVersionComponentPastIntMax_IsManifestInvalid_NotAThrow()
+    {
+        string root = NewRoot();
+        try
+        {
+            Stage(root, FakeId, "1.0.0", ManifestJson(FakeId, "1.0.99999999999"));
+            Stage(root, "com.example.tool", "1.0.0", ManifestJson("com.example.tool", "1.0.0", "<99999999999"));
+            Stage(root, "com.example.good", "1.0.0", ManifestJson("com.example.good", "1.0.0"));
+
+            ExtensionLoader.Discovery found = ExtensionLoader.Discover(Path.Combine(root, "extensions"));
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(found.Candidates.Select(c => c.Manifest.Id)).IsEquivalentTo(["com.example.good"]);
+                await Assert.That(found.Rejected.Count(o => o.Failure == LoadFailure.ManifestInvalid)).IsEqualTo(2);
             }
         }
         finally
@@ -202,7 +228,7 @@ public class ExtensionLoaderTests
             await Assert.That(selection.Rejected.Select(o => (o.Version!.ToString(), o.Failure)))
                 .IsEquivalentTo([("1.3.0", LoadFailure.Incompatible)], CollectionOrdering.Matching);
             await Assert.That(selection.Rejected[0].UserMessage)
-                .IsEqualTo("Update 1.3.0 was not loaded: Fake 1.3.0 needs app contract ^3.0; this app provides 2.1.0");
+                .IsEqualTo("Update 1.3.0 was not loaded: Fake 1.3.0 needs app contract ^3.0; this app provides 2.3.0");
         }
     }
 
@@ -219,7 +245,7 @@ public class ExtensionLoaderTests
         ExtensionLoader.Selection throwingTrust = ExtensionLoader.Select([Candidate("1.3.0")], FakeId,
             SemVersion.Parse("1.0.0"), _host, new ThrowingTrust());
         ExtensionLoader.Selection prerelease = ExtensionLoader.Select(
-            [Candidate("1.3.0-beta1", requiresCs2DemoKit: "0.15.0")], FakeId, SemVersion.Parse("1.0.0"), _host,
+            [Candidate("1.3.0-beta1", requiresCs2DemoKit: "0.16.0")], FakeId, SemVersion.Parse("1.0.0"), _host,
             _trustAll);
 
         using (Assert.Multiple())

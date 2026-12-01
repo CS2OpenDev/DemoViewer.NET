@@ -47,8 +47,8 @@ assembly; the pack reports the embedded copy in process through `IExtension.Mani
   "version": "{version}",
   "assembly": "DemoViewer.NET.Extensions.StratBook.dll",
   "entryType": "DemoViewer.NET.Extensions.StratBook.StratBookPack",
-  "requiresHost": "^2.1",
-  "requiresCs2DemoKit": "0.14.1"
+  "requiresHost": "^2.2",
+  "requiresCs2DemoKit": "0.15.0"
 }
 ```
 
@@ -212,7 +212,8 @@ after `VelopackApp.Build().Run()` and before Avalonia starts, and returns the `P
 
 1. `Discover` lists every `<id>/<version>/` whose manifest parses and whose folder names equal the
    manifest's id and version (`FolderMismatch` otherwise, `ManifestInvalid` for a missing or malformed
-   file), ordered highest version first.
+   file), ordered highest version first. A version folder carrying the marker file `.remove` is skipped:
+   it failed to load at an earlier launch and the next start deletes it (see "At startup" below).
 2. `Select` walks that pack's candidates from the top and takes the first that is **newer than the shipped
    version** (`NotNewer` otherwise; equal is not newer), that **`PackCompatibility.Check` accepts**
    (`Incompatible`, with the section 1 message), and that the **trust policy allows** (`Untrusted`).
@@ -723,7 +724,16 @@ never touches the extension's data; "Delete extension data" never removes the in
 loader's report: removes `extensions/.staging/` whole (a download the last run did not finish), then removes every staged version of a declared extension that is not newer than
 the running copy and is not the directory the running copy loaded from, whether that is a staged update
 or an installed first-party copy. Newer versions stay, even ones the loader refused today, since they may
-load after an app update. Nothing outside `extensions/` is touched. A superseded installed version is
+load after an app update. The exception is a staged update of a shipped extension that `Select` chose and
+that then failed to load (`AssemblyLoadFailed`, `EntryTypeMissing`, `NotAPack`, `IdentityMismatch`,
+`ReferenceMismatch` or `ProbeFailed`): the loader would choose it again at every start and fall back to the
+bundled copy without looking at an older staged one, so the sweep writes `<id>/<version>/.remove` in it.
+`Discover` skips a marked version from then on, and `ApplyPendingRemovals` deletes it at the next start
+before anything loads, so an older staged copy loads in its place. The sweep also writes
+`<id>/.failed-load` with that version and the app version, and the automatic stage does not download that
+version again while the app version is the same; a newer offered version or a user's Update stages as
+usual, and any successful stage clears the record. Until it is marked, `PendingVersion`
+reports nothing lower as pending. Nothing outside `extensions/` is touched. A superseded installed version is
 therefore on disk until the next launch's sweep, which is the stated expectation.
 
 **Settings.** Under Extensions, each extension's master row carries one update line (`FeatureToggleRow.Update`,
@@ -1107,7 +1117,7 @@ from the test's own folder instead. The browser head has no canvas, since it can
 
 **Existing data.** Nothing is deleted when the pack is turned off. The settings page can offer "Delete
 Strat Book data" as a separate, confirmed action that removes the paths in the pack's `StoreDescriptor`s;
-cache sidecars are regenerable, `strats/`, `tags/`, `teams.json`, `review-queue.json` and the dossier
+cache sidecars are regenerable, `strats/`, `tags/`, `teams.json`, `review-queue.json` and the scouting report
 stores are user work and must be called out by name in the confirmation. An installed first-party
 extension (section 2) has the same switch and the same data action, because it composed like a shipped
 one. Removing the install itself is a third, separate action: Remove on its row marks its
@@ -1173,7 +1183,7 @@ so a settings write that leaves the pack where it was does nothing. `App.StartPa
   signature cache, which is not thread-safe.
 - *Not released:* the pack's tab view-models (container singletons the modules hand to the shell; their
   result lists are bounded by the last query and their map assets by the last map shown) and the pack's
-  small user-truth stores (strats, tags, dossier notes, veto history, proposals, profile, site regions),
+  small user-truth stores (strats, tags, scouting report notes, veto history, proposals, profile, site regions),
   which are the user's files and cheap. The hub shows no "stopping" state: its tab is gone the instant the
   gate flips; the release item is visible in the queue instead.
 - *First run.* On a fresh desktop install `StartPacks` waits while `SettingsService.NeedsFirstRun` is true;

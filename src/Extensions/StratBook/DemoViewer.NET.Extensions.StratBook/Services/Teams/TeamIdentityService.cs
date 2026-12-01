@@ -2,6 +2,7 @@
 
 using System.Globalization;
 using System.Text.Json;
+using DemoViewer.NET.Extensions.StratBook.Services.Portability;
 
 #endregion
 
@@ -44,7 +45,7 @@ public sealed class TeamIdentityService : IExtensionResident, IDisposable
     /// <summary>The user's file.</summary>
     public const string TeamsFileName = "teams.json";
 
-    // Dossier builds and search filters walk one or two demos at a time, round by round.
+    // Scouting Report builds and search filters walk one or two demos at a time, round by round.
     private const int SideJoinCapacity = 4;
 
     /// <summary>The derived index, under the extension's cache folder.</summary>
@@ -83,6 +84,21 @@ public sealed class TeamIdentityService : IExtensionResident, IDisposable
 
     /// <summary>False until teams.json and the index have been read; the tabs show a loading line meanwhile.</summary>
     public bool IsLoaded => _load.IsDone;
+
+    /// <summary>
+    ///     False until the pack's lifecycle attaches the service. Detached, it reads nothing and saves nothing, so a
+    ///     merge into it would be lost.
+    /// </summary>
+    internal bool IsAttached
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _attached;
+            }
+        }
+    }
 
     /// <param name="files">The user's file and the derived index, or null for a session-only store (the browser, tests).</param>
     /// <param name="library">The demo library the side keys come from.</param>
@@ -172,6 +188,12 @@ public sealed class TeamIdentityService : IExtensionResident, IDisposable
     /// </summary>
     public string? TeamsFileProblem { get; private set; }
 
+    /// <summary>
+    ///     Why the last write of <c>teams.json</c> failed, or null once one lands. The edits stand in memory and
+    ///     every later write carries them all, but nothing keeps them past the session unless one succeeds.
+    /// </summary>
+    public string? TeamsSaveProblem { get; private set; }
+
     /// <summary>The index was missing, corrupt or behind at load: <see cref="StartAsync" /> rebuilds from the sidecars.</summary>
     public bool NeedsRebuild { get; private set; }
 
@@ -182,7 +204,7 @@ public sealed class TeamIdentityService : IExtensionResident, IDisposable
     public IReadOnlyList<TeamSuggestion> DismissedSuggestions { get; private set; } = [];
 
     /// <summary>
-    ///     Replaces the set of teams other stores point at: strat books, Dossier notes, veto history. A
+    ///     Replaces the set of teams other stores point at: strat books, Scouting report notes, veto history. A
     ///     rebuild keeps an auto team in this set even when it received no side. Called by the composition
     ///     root on each store's change; cheap, and read at the next replay.
     /// </summary>
@@ -239,6 +261,7 @@ public sealed class TeamIdentityService : IExtensionResident, IDisposable
 
         lock (_gate)
         {
+            EditCopy();
             Team? us = _teams.Teams.FirstOrDefault(t => t.IsUs);
             if (us is null)
             {
@@ -366,6 +389,19 @@ public sealed class TeamIdentityService : IExtensionResident, IDisposable
             lock (_gate)
             {
                 return [.. _teams.Teams];
+            }
+        }
+    }
+
+    // Every team's id with the ids it was merged from, the lists copied under the gate: AllTeams hands out the
+    // live teams, whose MergedFrom a merge on the teams queue grows while another thread reads it.
+    internal IReadOnlyList<(Guid Id, Guid[] MergedFrom)> MergeLineage
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return [.. _teams.Teams.Select(t => (t.Id, t.MergedFrom.ToArray()))];
             }
         }
     }
@@ -526,6 +562,14 @@ public sealed class TeamIdentityService : IExtensionResident, IDisposable
             _joins.Clear();
         }
 
+        // What the sides pass read goes with the inputs, and a replay queued for it is dropped by the load swap
+        // above, so its ticket goes too.
+        lock (_fromRecords)
+        {
+            _fromRecords.Clear();
+        }
+
+        Volatile.Write(ref _fromRecordsQueued, null);
         _post(() => Changed?.Invoke());
     }
 
@@ -728,19 +772,26 @@ public sealed class TeamIdentityService : IExtensionResident, IDisposable
     // Inputs the sides pass read off records, taken in one replay however many arrived meanwhile.
     private readonly Dictionary<string, DemoSideInput> _fromRecords = new(StringComparer.Ordinal);
 
+    // The replay that takes them, while it is queued. A ticket like _fullSyncWaiting's and not "the dictionary
+    // was empty": a release drops a queued replay without running it, and inputs it left behind would read as a
+    // replay still on its way for the rest of the session.
+    private object? _fromRecordsQueued;
+
     private void LiftFromRecord(DemoSideInput input)
     {
-        bool schedule;
         lock (_fromRecords)
         {
-            schedule = _fromRecords.Count == 0;
             _fromRecords[input.StableKey] = input;
         }
 
-        if (schedule)
+        // Let go before the replay takes what is there, so an input added after that queues the next one, and
+        // again when the task ends, for a replay that was dropped or cancelled.
+        object ticket = new();
+        if (Interlocked.CompareExchange(ref _fromRecordsQueued, ticket, null) is null)
         {
             _ = Schedule(() =>
             {
+                Interlocked.CompareExchange(ref _fromRecordsQueued, null, ticket);
                 List<DemoSideInput> inputs;
                 lock (_fromRecords)
                 {
@@ -749,7 +800,8 @@ public sealed class TeamIdentityService : IExtensionResident, IDisposable
                 }
 
                 Lift(inputs);
-            });
+            }).ContinueWith(_ => Interlocked.CompareExchange(ref _fromRecordsQueued, null, ticket),
+                TaskScheduler.Default);
         }
     }
 
@@ -1068,6 +1120,7 @@ public sealed class TeamIdentityService : IExtensionResident, IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         lock (_gate)
         {
+            EditCopy();
             if (_teams.Find(teamId) is not { } team)
             {
                 return;
@@ -1098,6 +1151,7 @@ public sealed class TeamIdentityService : IExtensionResident, IDisposable
         _load.Ensure();
         lock (_gate)
         {
+            EditCopy();
             foreach (Team team in _teams.Teams)
             {
                 team.IsUs = teamId is not null && team.Id == teamId;
@@ -1128,6 +1182,7 @@ public sealed class TeamIdentityService : IExtensionResident, IDisposable
         _load.Ensure();
         lock (_gate)
         {
+            EditCopy();
             Team? target = _teams.Find(into);
             Team? source = _teams.Find(from);
             if (target is null || source is null || into == from)
@@ -1237,6 +1292,7 @@ public sealed class TeamIdentityService : IExtensionResident, IDisposable
         _load.Ensure();
         lock (_gate)
         {
+            EditCopy();
             if (_teams.Find(teamId) is not { } team)
             {
                 return;
@@ -1361,6 +1417,7 @@ public sealed class TeamIdentityService : IExtensionResident, IDisposable
         _load.Ensure();
         lock (_gate)
         {
+            EditCopy();
             if (_teams.Find(teamId) is not { } team)
             {
                 return;
@@ -1373,6 +1430,349 @@ public sealed class TeamIdentityService : IExtensionResident, IDisposable
 
         RaiseChanged();
     }
+
+    // ── Library Transfer ─────────────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    ///     Folds another machine's <c>teams.json</c> into this one and says where each of its teams landed. An
+    ///     imported team matches a local one by id, through a merge either side made (a tombstone or
+    ///     <see cref="Team.MergedFrom" />), by both being us, or by a roster with the same fixed five or squad. A match
+    ///     keeps the local team as it is and records the imported id in its <see cref="Team.MergedFrom" />, so the
+    ///     next import matches it by id; the imported name or notes are taken only where the local team has none of
+    ///     its own, or under <see cref="ImportConflictPolicy.TakeImported" />. An unmatched team is added when the
+    ///     user made it or an imported store points at it; clustering's own leftovers are not. Side and provenance
+    ///     overrides keyed by content hash are added where this machine has none for that demo and side; ones keyed
+    ///     by the other machine's path key name nothing here and are dropped. The accounts (<c>me</c>) are this
+    ///     machine's and are never imported. A second import of the same file changes nothing.
+    /// </summary>
+    /// <param name="staged">The bundle's copy of the store, holding <see cref="TeamsFileName" />; read only.</param>
+    /// <param name="ledger">The policy, the report and the counts.</param>
+    /// <param name="referencedByImport">Imported team ids the bundle's other stores point at; they are kept.</param>
+    public TeamIdMap ImportTeams(IExtensionFolder? staged, ImportLedger ledger,
+        IReadOnlySet<Guid>? referencedByImport = null)
+    {
+        ArgumentNullException.ThrowIfNull(ledger);
+        if (ledger.ReadJson<TeamsFile>(staged, TeamsFileName, TeamsFile.JsonOptions) is not { } imported)
+        {
+            return TeamIdMap.Identity;
+        }
+
+        if (imported.SchemaVersion > TeamsFile.CurrentSchema)
+        {
+            ledger.Report($"{TeamsFileName} in the bundle is newer than this build reads; no teams were imported");
+            return TeamIdMap.Identity;
+        }
+
+        LoadOnce load;
+        lock (_gate)
+        {
+            load = _load;
+        }
+
+        load.Ensure();
+        Dictionary<Guid, Guid> map = [];
+        lock (_gate)
+        {
+            // Released since the caller checked, or released and attached again with nothing read: teams merged
+            // now would never be saved while the stores after them were rewritten to their ids.
+            if (!_attached || !ReferenceEquals(load, _load))
+            {
+                ledger.Stop("the Strat Book was switched off during the import, so nothing of it was imported; "
+                            + "import the bundle again once it is on");
+                return TeamIdMap.Identity;
+            }
+
+            if (_teamsRefused)
+            {
+                ledger.Report($"no teams were imported: {TeamsFileProblem}");
+                return TeamIdMap.Identity;
+            }
+
+            // An override is user truth about a team, so the team it names is kept like one a store names.
+            HashSet<Guid> keep = [.. referencedByImport ?? new HashSet<Guid>()];
+            keep.UnionWith(imported.Overrides.Where(o => o.DemoSha256 is not null).Select(o => o.TeamId)
+                .OfType<Guid>());
+
+            EditCopy();
+            bool changed = false;
+            foreach (Team incoming in imported.Teams.Where(t => t.Id != Guid.Empty))
+            {
+                if (MatchFor(incoming) is { } local)
+                {
+                    changed |= FoldImported(local, incoming, ledger);
+                    MapImported(map, incoming, local.Id);
+                    continue;
+                }
+
+                // A tombstone this machine cannot follow to a live team: never recreate it.
+                if (_teams.Tombstones.Contains(incoming.Id) || (incoming.IsAuto && !keep.Contains(incoming.Id)))
+                {
+                    ledger.CountSkipped();
+                    continue;
+                }
+
+                Team added = CloneTeam(incoming);
+                added.IsUs &= !_teams.Teams.Any(t => t.IsUs);
+                _teams.Teams.Add(added);
+                MapImported(map, added, added.Id);
+                ledger.CountAdded();
+                changed = true;
+            }
+
+            // Before the bundle's own tombstones join this machine's: only a team deleted here drops what points at it.
+            List<Guid> dropped =
+            [
+                .. keep.Where(id => !map.ContainsKey(id) && _teams.Tombstones.Contains(id) && _teams.Find(id) is null
+                                    && HeirOf(id) is null)
+            ];
+
+            foreach (Guid tombstone in imported.Tombstones)
+            {
+                if (_teams.Find(tombstone) is null && !_teams.Tombstones.Contains(tombstone))
+                {
+                    _teams.Tombstones.Add(tombstone);
+                    changed = true;
+                }
+            }
+
+            foreach (string dismissed in imported.DismissedSuggestions)
+            {
+                if (!_teams.DismissedSuggestions.Contains(dismissed, StringComparer.Ordinal))
+                {
+                    _teams.DismissedSuggestions.Add(dismissed);
+                    changed = true;
+                }
+            }
+
+            TeamIdMap teamMap = new(map, dropped);
+            int unhashed = imported.Overrides.Count(o => o.DemoSha256 is null)
+                + imported.Provenance.Overrides.Count(o => o.DemoSha256 is null);
+            changed |= ImportSideOverrides(imported.Overrides, teamMap, ledger);
+            changed |= ImportProvenanceOverrides(imported.Provenance.Overrides, ledger);
+            if (unhashed > 0)
+            {
+                ledger.Report(
+                    $"{unhashed} demo override(s) were left out: the other machine had not hashed those demos yet");
+            }
+
+            if (changed)
+            {
+                lock (_referencesGate)
+                {
+                    // Until the stores imported next report their teams, which replaces this set.
+                    _referenced = [.. _referenced, .. keep.Select(teamMap.Map)];
+                }
+
+                Recompute();
+            }
+
+            return teamMap;
+        }
+    }
+
+    // Under _gate. The first rule that finds a live team wins, in the order the import design lists them.
+    private Team? MatchFor(Team incoming)
+    {
+        if (_teams.Find(incoming.Id) is { } same)
+        {
+            return same;
+        }
+
+        if (HeirOf(incoming.Id) is { } heir)
+        {
+            return heir;
+        }
+
+        foreach (Guid folded in incoming.MergedFrom)
+        {
+            if ((_teams.Find(folded) ?? HeirOf(folded)) is { } local)
+            {
+                return local;
+            }
+        }
+
+        if (incoming.IsUs && _teams.Teams.FirstOrDefault(t => t.IsUs) is { } us)
+        {
+            return us;
+        }
+
+        return _teams.Teams.FirstOrDefault(local => local.Rosters.Any(mine =>
+            incoming.Rosters.Any(theirs => SameAnchor(mine, theirs))));
+    }
+
+    // Merge flattens MergedFrom, so the live team holding an id is its heir in one step.
+    private Team? HeirOf(Guid id) => _teams.Teams.FirstOrDefault(t => t.MergedFrom.Contains(id));
+
+    private static bool SameAnchor(Roster a, Roster b) =>
+        (a.HasCoreLineup && b.HasCoreLineup && a.CoreLineup!.ToHashSet(StringComparer.Ordinal)
+            .SetEquals(b.CoreLineup!))
+        || (a.IsSquad && b.IsSquad && a.Squad!.ToHashSet(StringComparer.Ordinal).SetEquals(b.Squad!));
+
+    // Under _gate. The local team stays the user's: its rosters always, its name and notes unless it has none
+    // of its own. True when anything changed.
+    private bool FoldImported(Team local, Team incoming, ImportLedger ledger)
+    {
+        bool changed = false;
+        foreach (Guid id in incoming.MergedFrom.Prepend(incoming.Id))
+        {
+            if (id != local.Id && _teams.Find(id) is null && HeirOf(id) is null)
+            {
+                local.MergedFrom.Add(id);
+                if (!_teams.Tombstones.Contains(id))
+                {
+                    _teams.Tombstones.Add(id);
+                }
+
+                changed = true;
+            }
+        }
+
+        if (incoming.IsUs && !_teams.Teams.Any(t => t.IsUs))
+        {
+            local.IsUs = true;
+            changed = true;
+        }
+
+        bool take = ledger.Policy == ImportConflictPolicy.TakeImported;
+        bool differs = false;
+        if (incoming.NameSource == TeamNameSource.User
+            && !string.Equals(local.Name, incoming.Name, StringComparison.Ordinal))
+        {
+            // A name the user typed there beats a clan tag here; two typed names are a conflict.
+            differs = local.NameSource == TeamNameSource.User;
+            if (take || !differs)
+            {
+                local.Name = incoming.Name;
+                local.NameSource = TeamNameSource.User;
+                changed = true;
+            }
+        }
+
+        if (incoming.Notes.Length > 0 && !string.Equals(local.Notes, incoming.Notes, StringComparison.Ordinal))
+        {
+            bool mine = local.Notes.Length > 0;
+            differs |= mine;
+            if (take || !mine)
+            {
+                local.Notes = incoming.Notes;
+                changed = true;
+            }
+        }
+
+        if (differs)
+        {
+            ledger.CountConflict();
+        }
+        else if (changed)
+        {
+            ledger.CountMerged();
+        }
+        else
+        {
+            ledger.CountSkipped();
+        }
+
+        return changed;
+    }
+
+    // Under _gate. The imported team and the ids it had folded in all land on one local team, unless an id is a
+    // separate live team here: two teams the other machine merged stay apart on this one.
+    private void MapImported(Dictionary<Guid, Guid> map, Team incoming, Guid local)
+    {
+        map[incoming.Id] = local;
+        foreach (Guid folded in incoming.MergedFrom)
+        {
+            if (folded == local || _teams.Find(folded) is null)
+            {
+                map.TryAdd(folded, local);
+            }
+        }
+    }
+
+    private static Team CloneTeam(Team team) =>
+        JsonSerializer.Deserialize<Team>(JsonSerializer.Serialize(team, TeamsFile.JsonOptions), TeamsFile.JsonOptions)
+        ?? throw new InvalidOperationException("a team did not survive a copy");
+
+    // Under _gate. A demo and side that already has an override here keeps it, unless the user asked for the
+    // imported one. A local override still on the path key counts once its demo has a hash.
+    private bool ImportSideOverrides(IEnumerable<TeamOverride> overrides, TeamIdMap teamMap, ImportLedger ledger)
+    {
+        bool changed = false;
+        foreach (TeamOverride incoming in overrides.Where(o => o.DemoSha256 is not null))
+        {
+            Guid? teamId = teamMap.Map(incoming.TeamId);
+            TeamOverride? local = _teams.Overrides.FirstOrDefault(o =>
+                o.Side == incoming.Side && string.Equals(ShaOf(o), incoming.DemoSha256, StringComparison.Ordinal));
+            if (local is null)
+            {
+                _teams.Overrides.Add(new TeamOverride
+                {
+                    DemoSha256 = incoming.DemoSha256, Side = incoming.Side, TeamId = teamId
+                });
+                ledger.CountAdded();
+                changed = true;
+            }
+            else if (local.TeamId == teamId)
+            {
+                ledger.CountSkipped();
+            }
+            else
+            {
+                ledger.CountConflict();
+                if (ledger.Policy == ImportConflictPolicy.TakeImported)
+                {
+                    local.TeamId = teamId;
+                    changed = true;
+                }
+            }
+        }
+
+        return changed;
+    }
+
+    // Under _gate. The same rule for the provenance labels.
+    private bool ImportProvenanceOverrides(IEnumerable<ProvenanceOverride> overrides, ImportLedger ledger)
+    {
+        bool changed = false;
+        foreach (ProvenanceOverride incoming in overrides.Where(o => o.DemoSha256 is not null))
+        {
+            ProvenanceOverride? local = _teams.Provenance.Overrides.FirstOrDefault(o =>
+                string.Equals(ShaOf(o), incoming.DemoSha256, StringComparison.Ordinal));
+            if (local is null)
+            {
+                _teams.Provenance.Overrides.Add(new ProvenanceOverride
+                {
+                    DemoSha256 = incoming.DemoSha256, Label = incoming.Label
+                });
+                ledger.CountAdded();
+                changed = true;
+            }
+            else if (string.Equals(local.Label, incoming.Label, StringComparison.Ordinal))
+            {
+                ledger.CountSkipped();
+            }
+            else
+            {
+                ledger.CountConflict();
+                if (ledger.Policy == ImportConflictPolicy.TakeImported)
+                {
+                    _teams.Provenance.Overrides.Remove(local);
+                    _teams.Provenance.Overrides.Add(new ProvenanceOverride
+                    {
+                        DemoSha256 = incoming.DemoSha256, Label = incoming.Label
+                    });
+                    changed = true;
+                }
+            }
+        }
+
+        return changed;
+    }
+
+    // Under _gate. The hash an entry names, through the index while the entry is still on the path key.
+    private string? ShaOf(IDemoKeyedOverride o) =>
+        o.DemoSha256
+        ?? (o.DemoStableKey is { } key && _index.Demos.TryGetValue(key, out TeamIndexDemo? row) ? row.Sha256 : null);
 
     // ── The replay ───────────────────────────────────────────────────────────────────────────────
 
@@ -1400,7 +1800,7 @@ public sealed class TeamIdentityService : IExtensionResident, IDisposable
         TeamIndexFile index = clusterer.Finish(DateTime.UtcNow.Ticks, keep);
         _teams = teams;
         _index = index;
-        UpgradeOverrides();
+        _ = UpgradeOverrides();
         ResolveOurSides();
         ComputeSuggestions();
         SaveTeams();
@@ -1436,8 +1836,9 @@ public sealed class TeamIdentityService : IExtensionResident, IDisposable
 
     // An override written before the demo was hashed moves onto the hash the moment it appears, so a
     // moved file keeps it. Both override lists, one rule.
-    private void UpgradeOverrides()
+    private bool UpgradeOverrides()
     {
+        bool upgraded = false;
         foreach (IDemoKeyedOverride o in
                  _teams.Overrides.Cast<IDemoKeyedOverride>().Concat(_teams.Provenance.Overrides))
         {
@@ -1447,8 +1848,11 @@ public sealed class TeamIdentityService : IExtensionResident, IDisposable
             {
                 o.DemoSha256 = row.Sha256;
                 o.DemoStableKey = null;
+                upgraded = true;
             }
         }
+
+        return upgraded;
     }
 
     private void UpsertOverride(TeamIndexDemo row, int side, Guid? teamId)
@@ -1566,6 +1970,13 @@ public sealed class TeamIdentityService : IExtensionResident, IDisposable
                         _inputs[key] = SideKeys.From(key, row);
                     }
 
+                    // A demo hashed while this service was off left its overrides on the path key. Moving them
+                    // now keeps a path out of teams.json, which a transfer carries to another machine.
+                    if (UpgradeOverrides())
+                    {
+                        SaveTeams();
+                    }
+
                     // The accounts may have changed in the host's Settings while this service was not looking.
                     ResolveOurSides();
                     ComputeSuggestions();
@@ -1588,6 +1999,20 @@ public sealed class TeamIdentityService : IExtensionResident, IDisposable
         _teams = new TeamsFile();
     }
 
+    /// <summary>Writes <c>teams.json</c> again when the last write failed: shutdown's retry. Never throws for I/O.</summary>
+    public void FlushTeams()
+    {
+        if (TeamsSaveProblem is null)
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            SaveTeams();
+        }
+    }
+
     private void SaveTeams()
     {
         MirrorMe();
@@ -1600,16 +2025,22 @@ public sealed class TeamIdentityService : IExtensionResident, IDisposable
         try
         {
             _teamsFile.Write(JsonSerializer.SerializeToUtf8Bytes(_teams, TeamsFile.JsonOptions));
+            TeamsSaveProblem = null;
         }
-        catch (Exception)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            // Best effort: the in-memory truth stands for the session and the next write retries.
+            // The in-memory truth stands for the session and the next write, or the shutdown flush, retries. An
+            // edit with no write after it would be lost at exit with nothing said, so the Teams tab says it.
+            TeamsSaveProblem =
+                $"{TeamsFileName} could not be saved ({e.Message}); team edits are kept for this session only.";
         }
     }
 
     private void SaveIndex()
     {
-        if (_indexFile is null || !_attached)
+        // Refused, the replay ran over no teams and minted every team it assigned: an index naming those ids
+        // would outlive the session, and the next one, reading teams.json again, would find none of them.
+        if (_indexFile is null || _teamsRefused || !_attached)
         {
             return;
         }
@@ -1623,6 +2054,12 @@ public sealed class TeamIdentityService : IExtensionResident, IDisposable
             // Rebuildable cache: persistence noise is never surfaced.
         }
     }
+
+    // Under _gate. Teams, AllTeams, Us and TeamOnSide hand out the file's own Team objects, and their readers walk
+    // a team's rosters on other threads without the gate, the Teams tab on the UI thread among them. So a team
+    // that has been handed out is never changed again: a command edits a copy of the file, which the replay or
+    // the save then leaves in place of the one the readers hold.
+    private void EditCopy() => _teams = Clone(_teams);
 
     private static TeamsFile Clone(TeamsFile teams) =>
         JsonSerializer.Deserialize<TeamsFile>(JsonSerializer.Serialize(teams, TeamsFile.JsonOptions),

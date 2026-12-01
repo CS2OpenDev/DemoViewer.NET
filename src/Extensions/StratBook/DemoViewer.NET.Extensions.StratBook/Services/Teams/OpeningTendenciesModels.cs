@@ -1,3 +1,5 @@
+using DemoViewer.NET.Extensions.StratBook.Services.Teams.ScoutingReport;
+
 namespace DemoViewer.NET.Extensions.StratBook.Services.Teams;
 
 /// <summary>
@@ -19,7 +21,7 @@ public sealed class OpeningTendenciesSet
 }
 
 /// <summary>
-///     The team's openings on one map and side. Every number the Dossier prints is a
+///     The team's openings on one map and side. Every number the Scouting Report prints is a
 ///     <see cref="TendencyBucket" />, so every number opens the rounds behind it. The site split, the
 ///     entry player by site and the lurk numbers are the T side's; a CT block leaves them empty.
 /// </summary>
@@ -59,9 +61,27 @@ public sealed class OpeningTendencies
 
     /// <summary>T rounds whose positions could be read: the denominator of the two lurk lists.</summary>
     public int LurkRounds { get; init; }
+
+    /// <summary>Every T round counted in <see cref="LurkRounds" /> with its buy and, where there was one, the lurk's route and spot at 0:30.</summary>
+    public IReadOnlyList<LurkSample> LurkSamples { get; init; } = [];
+
+    /// <summary>
+    ///     The entries and lurks of <see cref="EntryBySite" /> and <see cref="Lurkers" /> again, per player by
+    ///     SteamID64 as text. Those two are labelled with the name the player had in each demo, so a player who
+    ///     changed names is two labels there and one entry here. A player the library holds no SteamID for is
+    ///     in neither. T side only.
+    /// </summary>
+    public IReadOnlyDictionary<string, TendencyPlayer> Players { get; init; } =
+        new Dictionary<string, TendencyPlayer>(StringComparer.Ordinal);
 }
 
-/// <summary>A number in the Dossier and the rounds behind it; <see cref="Count" /> is the number.</summary>
+/// <summary>One player's T-side entries and lurks across every demo, whatever name each was played under.</summary>
+/// <param name="Entries">Rounds the player was the team's side of the opening duel.</param>
+/// <param name="EntrySite">The site most of those rounds went to, ties by label; "" with no entry.</param>
+/// <param name="Lurks">Rounds the player was the lurk.</param>
+public sealed record TendencyPlayer(int Entries, string EntrySite, int Lurks);
+
+/// <summary>A number in the Scouting Report and the rounds behind it; <see cref="Count" /> is the number.</summary>
 /// <param name="Label">What the number counts: "10-15 s", "smoke at TopMid", "A", "p5 at B".</param>
 /// <param name="Rounds">The rounds, each clipped around the moment it was counted for.</param>
 public sealed record TendencyBucket(string Label, IReadOnlyList<TendencyRound> Rounds)

@@ -58,6 +58,7 @@ internal sealed class PackContributionSet
             // A pack whose registration failed has no services to contribute from.
             if (faults.StartupFailed(pack.Id))
             {
+                contributions.ContributionsUnknown = true;
                 collected.Add(contributions);
                 continue;
             }
@@ -72,7 +73,7 @@ internal sealed class PackContributionSet
                 AppLog.OperationFailed(Log, "contribute extension " + pack.Id, ex);
                 guard.Report("contribute", ex);
                 contributions = new PackContributions(pack, () => ExtensionContextAccess.ForHost(sp, pack.Id),
-                    UiThreadMarshal.Run, guard);
+                    UiThreadMarshal.Run, guard) { ContributionsUnknown = true };
             }
 
             collected.Add(contributions);
@@ -110,4 +111,7 @@ internal sealed class PackContributionSet
 
     /// <summary>Every extension's "delete extension data" action, in pack order. One row per entry in Settings.</summary>
     public IReadOnlyList<IExtensionDataRemoval> DataRemovals => [.. Packs.Select(p => new HostDataRemoval(p, _sp))];
+
+    /// <summary>What Library Transfer carries for each extension, in pack order.</summary>
+    public IReadOnlyList<HostDataTransfer> DataTransfers => [.. Packs.Select(p => new HostDataTransfer(p))];
 }

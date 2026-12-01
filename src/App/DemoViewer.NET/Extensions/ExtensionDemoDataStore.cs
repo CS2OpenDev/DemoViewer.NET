@@ -33,7 +33,7 @@ namespace DemoViewer.NET.Extensions;
 ///         raise <see cref="Changed" /> once it is in.
 ///     </para>
 /// </summary>
-internal sealed class ExtensionDemoDataStore : IExtensionDemoData
+internal sealed partial class ExtensionDemoDataStore : IExtensionDemoData
 {
     /// <summary>The folder under the extension's cache folder the host owns. The extension's own file writes may not enter it.</summary>
     public const string DirectoryName = "demo-data";
@@ -57,7 +57,9 @@ internal sealed class ExtensionDemoDataStore : IExtensionDemoData
     private readonly Action<Action> _post;
     private readonly Lock _saveGate = new();
     private Dictionary<(string Key, string Facet), Entry>? _entries;
+    private IndexFile? _heldSave;
     private int _loadQueued;
+    private int _saveHolds;
     private long _savedVersion;
     private long _version;
 
@@ -88,6 +90,9 @@ internal sealed class ExtensionDemoDataStore : IExtensionDemoData
 
     /// <summary>The folder the store writes into.</summary>
     public string Root { get; }
+
+    /// <summary>The id of the extension the store belongs to, as it was loaded.</summary>
+    public string ExtensionId => _extensionId;
 
     private static ILogger Log => DiagnosticsLog.CreateLogger(AppLog.ExtensionsCategory);
 
@@ -235,16 +240,35 @@ internal sealed class ExtensionDemoDataStore : IExtensionDemoData
         string? sha = WrittenSha256Of(demoPath);
         string key = KeyFor(demoPath, sha);
         long now = DateTime.UtcNow.Ticks;
+        HashSet<string> written = new(StringComparer.Ordinal);
         foreach ((string part, ReadOnlyMemory<byte> content) in write.Parts)
         {
-            WriteFile(FileFor(write.Facet, key, part), new Header(CurrentFormat, write.Facet, part, write.Schema,
+            string partFile = FileFor(write.Facet, key, part);
+            WriteFile(partFile, new Header(CurrentFormat, write.Facet, part, write.Schema,
                 write.Fingerprint, sha,
                 demoPath, _extensionVersion, now), content.Span);
+            written.Add(partFile);
         }
 
-        WriteFile(FileFor(write.Facet, key, null), new Header(CurrentFormat, write.Facet, null, write.Schema,
+        string mainFile = FileFor(write.Facet, key, null);
+        WriteFile(mainFile, new Header(CurrentFormat, write.Facet, null, write.Schema,
             write.Fingerprint, sha,
             demoPath, _extensionVersion, now), write.Payload.Span);
+        written.Add(mainFile);
+
+        // The write replaces the facet whole: a part the earlier write had and this one does not would read
+        // back as this write's under its own header.
+        foreach (string stale in FilesOf(write.Facet, key).Where(f => !written.Contains(f)))
+        {
+            try
+            {
+                File.Delete(stale);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                AppLog.ExtensionStoreWriteFailed(Log, _extensionId, stale, ex.Message);
+            }
+        }
 
         Entry entry = new(key, write.Facet, demoPath, sha, write.Schema, write.Fingerprint, DemoDataState.Written, now,
             write.Count);
@@ -464,9 +488,8 @@ internal sealed class ExtensionDemoDataStore : IExtensionDemoData
         try
         {
             FileInfo file = new(demoPath);
-            if (file.Exists && (file.Length != row.Size
-                    || (row.ModifiedTicks != file.LastWriteTime.Ticks
-                        && row.ModifiedTicks != file.LastWriteTimeUtc.Ticks)))
+            if (file.Exists && !DemoFileStamp.Matches(row.Size, row.ModifiedTicks, file.Length,
+                    file.LastWriteTime.Ticks))
             {
                 return null;
             }
@@ -602,11 +625,18 @@ internal sealed class ExtensionDemoDataStore : IExtensionDemoData
         return changed;
     }
 
+    // One post per handler: the post guards what it is given as one call, so a handler that throws would
+    // otherwise stop the change reaching the handlers after it.
     private void Raise(string? demoPath)
     {
-        if (Changed is { } handlers)
+        if (Changed is not { } handlers)
         {
-            _post(() => handlers(demoPath));
+            return;
+        }
+
+        foreach (Action<string?> handler in handlers.GetInvocationList().Cast<Action<string?>>())
+        {
+            _post(() => handler(demoPath));
         }
     }
 
@@ -740,6 +770,50 @@ internal sealed class ExtensionDemoDataStore : IExtensionDemoData
         return entries;
     }
 
+    /// <summary>
+    ///     Holds the index's saves until the returned scope is disposed, which saves the latest index once: for a run
+    ///     of writes, such as an import's, that would otherwise rewrite the whole index after each one.
+    /// </summary>
+    public IDisposable HoldSaves()
+    {
+        lock (_saveGate)
+        {
+            _saveHolds++;
+        }
+
+        return new SaveHold(this);
+    }
+
+    private void ReleaseSaves()
+    {
+        IndexFile? held;
+        lock (_saveGate)
+        {
+            if (--_saveHolds > 0)
+            {
+                return;
+            }
+
+            held = _heldSave;
+            _heldSave = null;
+        }
+
+        Save(held);
+    }
+
+    private sealed class SaveHold(ExtensionDemoDataStore store) : IDisposable
+    {
+        private int _released;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _released, 1) == 0)
+            {
+                store.ReleaseSaves();
+            }
+        }
+    }
+
     // Called under the lock: the index as it is now, numbered so an older snapshot never overwrites a newer one.
     private IndexFile Snapshot() => new(CurrentFormat, [.. _entries!.Values]) { Sequence = ++_version };
 
@@ -755,6 +829,16 @@ internal sealed class ExtensionDemoDataStore : IExtensionDemoData
         {
             if (index.Sequence <= _savedVersion)
             {
+                return;
+            }
+
+            if (_saveHolds > 0)
+            {
+                if (_heldSave is null || index.Sequence > _heldSave.Sequence)
+                {
+                    _heldSave = index;
+                }
+
                 return;
             }
 

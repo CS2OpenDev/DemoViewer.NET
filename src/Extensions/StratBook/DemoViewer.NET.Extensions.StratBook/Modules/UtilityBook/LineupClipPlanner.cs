@@ -1,5 +1,6 @@
 #region
 
+using System.Buffers;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -62,6 +63,8 @@ public sealed record LineupClipJob(
 /// </summary>
 public static class LineupClipPlanner
 {
+    private static readonly SearchValues<char> HexDigits = SearchValues.Create("0123456789abcdef");
+
     /// <summary>The GIF's rate: one of <c>IExtensionSceneExport.SupportedFps</c>'s GIF rates, the Strat Export default.</summary>
     public const int Fps = 20;
 
@@ -123,7 +126,21 @@ public static class LineupClipPlanner
     /// <param name="directory">Where clips are written.</param>
     /// <param name="sourceDemo">The demo to take the throw from, or null for the representative's.</param>
     public static LineupClipJob? Plan(GrenadeLineup lineup, LineupTechnique? technique, string title, string directory,
-        string? sourceDemo)
+        string? sourceDemo) =>
+        Plan(lineup, technique, title, directory, sourceDemo, null);
+
+    /// <param name="lineup">The throw position.</param>
+    /// <param name="technique">One of its techniques, or null for a lineup without techniques.</param>
+    /// <param name="title">The card's cluster title.</param>
+    /// <param name="directory">Where clips are written.</param>
+    /// <param name="sourceDemo">The demo to take the throw from, or null for the representative's.</param>
+    /// <param name="demoExists">
+    ///     Whether a demo file is there to read. With no <paramref name="sourceDemo" />, a representative whose demo
+    ///     is gone (deleted, or on a drive that is offline) is shown from the next throw whose demo is there; the
+    ///     representative's when none is. Null checks nothing.
+    /// </param>
+    internal static LineupClipJob? Plan(GrenadeLineup lineup, LineupTechnique? technique, string title,
+        string directory, string? sourceDemo, Func<string, bool>? demoExists)
     {
         ArgumentNullException.ThrowIfNull(lineup);
         ArgumentNullException.ThrowIfNull(directory);
@@ -136,11 +153,17 @@ public static class LineupClipPlanner
         }
 
         IndexedGrenade representative = technique?.Representative ?? lineup.Representative;
+        IReadOnlyList<IndexedGrenade> throws = technique?.Throws ?? lineup.Throws;
         IndexedGrenade shown = (sourceDemo is null
                 ? null
-                : (technique?.Throws ?? lineup.Throws).FirstOrDefault(t =>
+                : throws.FirstOrDefault(t =>
                     string.Equals(t.Demo.Path, sourceDemo, StringComparison.OrdinalIgnoreCase)
                     && GrenadeConsole.Format(t.Row) is not null))
+            ?? (sourceDemo is not null || demoExists is null || demoExists(representative.Demo.Path)
+                ? null
+                : throws.FirstOrDefault(t => !ReferenceEquals(t, representative)
+                                             && GrenadeConsole.Format(t.Row) is not null
+                                             && demoExists(t.Demo.Path)))
             ?? representative;
         GrenadeRow row = shown.Row;
         if (GrenadeConsole.Format(row) is not { } console)
@@ -190,7 +213,15 @@ public static class LineupClipPlanner
     /// <param name="directory">Where clips are written.</param>
     /// <param name="sourceDemo">The demo to take throws from, or null for the representatives.</param>
     public static IReadOnlyList<LineupClipJob> PlanEvery(IEnumerable<GrenadeCluster> clusters, string directory,
-        string? sourceDemo)
+        string? sourceDemo) =>
+        PlanEvery(clusters, directory, sourceDemo, null);
+
+    /// <param name="clusters">The index's clusters.</param>
+    /// <param name="directory">Where clips are written.</param>
+    /// <param name="sourceDemo">The demo to take throws from, or null for the representatives.</param>
+    /// <param name="demoExists">Moves a clip whose representative's demo is gone to another throw's; see Plan.</param>
+    internal static IReadOnlyList<LineupClipJob> PlanEvery(IEnumerable<GrenadeCluster> clusters, string directory,
+        string? sourceDemo, Func<string, bool>? demoExists)
     {
         ArgumentNullException.ThrowIfNull(clusters);
 
@@ -208,7 +239,7 @@ public static class LineupClipPlanner
 
                 if (lineup.Techniques.Count == 0)
                 {
-                    if (Plan(lineup, null, title, directory, sourceDemo) is { } only)
+                    if (Plan(lineup, null, title, directory, sourceDemo, demoExists) is { } only)
                     {
                         jobs.Add(only);
                     }
@@ -218,7 +249,7 @@ public static class LineupClipPlanner
 
                 foreach (LineupTechnique technique in lineup.Techniques)
                 {
-                    if (Plan(lineup, technique, title, directory, sourceDemo) is { } job)
+                    if (Plan(lineup, technique, title, directory, sourceDemo, demoExists) is { } job)
                     {
                         jobs.Add(job);
                     }
@@ -249,6 +280,58 @@ public static class LineupClipPlanner
         }
 
         return name.EndsWith(GifExtension, StringComparison.OrdinalIgnoreCase) ? name[..^GifExtension.Length] : null;
+    }
+
+    /// <summary>The lineup id a pair stem names, or null for a stem without one (an older build's).</summary>
+    /// <param name="stem">A <see cref="FileStem" />.</param>
+    public static Guid? LineupIdOf(string stem)
+    {
+        ArgumentNullException.ThrowIfNull(stem);
+        return IdSegment(stem) is { } at && Guid.TryParseExact(stem.AsSpan(at, 32), "N", out Guid id) ? id : null;
+    }
+
+    /// <summary>
+    ///     <paramref name="stem" /> with its lineup id replaced by the one <paramref name="lineupMap" /> gives it;
+    ///     unchanged when the map has no entry or the stem names no id.
+    /// </summary>
+    /// <param name="stem">A <see cref="FileStem" />.</param>
+    /// <param name="lineupMap">Old lineup id to new.</param>
+    public static string RemapStem(string stem, IReadOnlyDictionary<Guid, Guid> lineupMap)
+    {
+        ArgumentNullException.ThrowIfNull(stem);
+        ArgumentNullException.ThrowIfNull(lineupMap);
+        if (IdSegment(stem) is not { } at || !Guid.TryParseExact(stem.AsSpan(at, 32), "N", out Guid id)
+            || !lineupMap.TryGetValue(id, out Guid now))
+        {
+            return stem;
+        }
+
+        return string.Concat(stem.AsSpan(0, at), now.ToString("N", CultureInfo.InvariantCulture),
+            stem.AsSpan(at + 32));
+    }
+
+    // Where the 32-hex lineup id starts: the first '-'-delimited segment of that shape. A map name or a
+    // technique key never has one.
+    private static int? IdSegment(string stem)
+    {
+        int start = 0;
+        while (start <= stem.Length)
+        {
+            int end = stem.IndexOf('-', start);
+            if (end < 0)
+            {
+                end = stem.Length;
+            }
+
+            if (end - start == 32 && !stem.AsSpan(start, 32).ContainsAnyExcept(HexDigits))
+            {
+                return start;
+            }
+
+            start = end + 1;
+        }
+
+        return null;
     }
 
     /// <summary>

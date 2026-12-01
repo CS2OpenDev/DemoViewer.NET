@@ -2,6 +2,7 @@
 
 using System.Globalization;
 using System.Text.Json;
+using DemoViewer.NET.Extensions.StratBook.Services.Portability;
 
 #endregion
 
@@ -86,6 +87,127 @@ public sealed class VetoHistoryStore
             Changed?.Invoke();
         }
     }
+
+    /// <summary>
+    ///     Folds another machine's veto steps in by id, each filed under the team its opponent landed on. A step both
+    ///     hold in different versions keeps this machine's unless the user asked for the imported one; a step is not
+    ///     something to hold twice, so keep both keeps this machine's too. A second import of the same file changes
+    ///     nothing. UI thread, like every other mutator.
+    /// </summary>
+    /// <param name="staged">The bundle's copy of the store, holding <see cref="FileName" />; read only.</param>
+    /// <param name="teams">Where each imported team landed.</param>
+    /// <param name="ledger">The policy, the report and the counts.</param>
+    public void Import(IExtensionFolder? staged, TeamIdMap teams, ImportLedger ledger)
+    {
+        ArgumentNullException.ThrowIfNull(teams);
+        ArgumentNullException.ThrowIfNull(ledger);
+        if (ledger.ReadJson<VetoHistoryFile>(staged, FileName, VetoHistoryFile.JsonOptions) is not { } file)
+        {
+            return;
+        }
+
+        if (file.SchemaVersion > VetoHistoryFile.CurrentSchema || _refused)
+        {
+            ledger.Report(_refused
+                ? $"no veto history was imported: {FileProblem}"
+                : $"{FileName} in the bundle is newer than this build reads; no veto history was imported");
+            return;
+        }
+
+        bool changed = false;
+        int dropped = 0;
+        foreach (VetoEntry entry in file.Entries)
+        {
+            if (teams.IsDropped(entry.OpponentTeamId))
+            {
+                dropped++;
+                ledger.CountSkipped();
+                continue;
+            }
+
+            VetoEntry incoming = new()
+            {
+                Id = entry.Id,
+                OpponentTeamId = teams.Map(entry.OpponentTeamId),
+                Order = entry.Order,
+                Map = entry.Map,
+                Action = entry.Action,
+                ByOpponent = entry.ByOpponent,
+                Note = entry.Note
+            };
+            int at = _entries.FindIndex(e => e.Id == incoming.Id);
+            if (at < 0)
+            {
+                _entries.Add(incoming);
+                ledger.CountAdded();
+                changed = true;
+            }
+            else if (Same(_entries[at], incoming))
+            {
+                ledger.CountSkipped();
+            }
+            else
+            {
+                ledger.CountConflict();
+                if (ledger.Policy == ImportConflictPolicy.TakeImported)
+                {
+                    _entries[at] = incoming;
+                    changed = true;
+                }
+            }
+        }
+
+        if (dropped > 0)
+        {
+            ledger.Report($"{dropped} veto step(s) were left out: their team was deleted on this machine");
+        }
+
+        if (changed)
+        {
+            Save();
+            Changed?.Invoke();
+        }
+    }
+
+    /// <summary>
+    ///     Moves the steps of a team that was merged away onto the team that took it over, after the steps already
+    ///     filed there and in the order they had. UI thread, like every other mutator.
+    /// </summary>
+    /// <param name="from">The id the merge tombstoned.</param>
+    /// <param name="into">The team that took it over.</param>
+    /// <returns>False when nothing was filed under <paramref name="from" />.</returns>
+    internal bool Rekey(Guid from, Guid into)
+    {
+        IReadOnlyList<VetoEntry> moving = For(from);
+        if (from == into || moving.Count == 0)
+        {
+            return false;
+        }
+
+        int order = _entries.Where(e => e.OpponentTeamId == into).Select(e => e.Order).DefaultIfEmpty(0).Max();
+        foreach (VetoEntry entry in moving)
+        {
+            _entries[_entries.IndexOf(entry)] = new VetoEntry
+            {
+                Id = entry.Id,
+                OpponentTeamId = into,
+                Order = ++order,
+                Map = entry.Map,
+                Action = entry.Action,
+                ByOpponent = entry.ByOpponent,
+                Note = entry.Note
+            };
+        }
+
+        Save();
+        Changed?.Invoke();
+        return true;
+    }
+
+    private static bool Same(VetoEntry a, VetoEntry b) =>
+        a.OpponentTeamId == b.OpponentTeamId && a.Order == b.Order && a.Action == b.Action
+        && a.ByOpponent == b.ByOpponent && string.Equals(a.Map, b.Map, StringComparison.Ordinal)
+        && string.Equals(a.Note, b.Note, StringComparison.Ordinal);
 
     private void Load()
     {

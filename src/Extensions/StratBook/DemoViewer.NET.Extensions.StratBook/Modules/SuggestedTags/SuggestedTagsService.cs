@@ -10,6 +10,7 @@ using DemoViewer.NET.Extensions.StratBook.Services.Generated;
 using DemoViewer.NET.Extensions.StratBook.Services.RoundIndex;
 using DemoViewer.NET.Extensions.StratBook.Services.Strats;
 using DemoViewer.NET.Extensions.StratBook.Services.Tags;
+using DemoViewer.NET.Extensions.StratBook.Services.Teams.ScoutingReport;
 using DemoViewer.NET.Playback2D.Annotations;
 using Microsoft.Extensions.Logging;
 
@@ -349,6 +350,26 @@ public sealed class SuggestedTagsService : IExtensionPass
     /// <param name="path">The demo's path.</param>
     public bool CanDetect(string path) => HasInputs(_library.Find(path));
 
+    /// <summary>The map's site regions in force (learned table, then the profile's edits), as the Setups areas read them.</summary>
+    /// <param name="map">The map.</param>
+    public SetupSiteRegions SetupRegionsFor(string map)
+    {
+        SiteRegions regions = SiteRegions.Compose(map, null, TableFor(map), _profile());
+        return new SetupSiteRegions(regions.RegionOf(SiteRegions.SiteA), regions.RegionOf(SiteRegions.SiteB));
+    }
+
+    /// <summary>
+    ///     A demo's fake-then-rotate proposals, read only when they were built under the fingerprint in force for its
+    ///     map; null when there are none current. Reads a file: call it off the UI thread.
+    /// </summary>
+    /// <param name="demoPath">The demo.</param>
+    /// <param name="map">Its map.</param>
+    public IReadOnlyList<FakeRound>? FakeRoundsOf(string demoPath, string map) =>
+        Proposals.IsCurrent(demoPath, FingerprintFor(map)) && Proposals.TryRead(demoPath) is { } document
+            ? FakeRound.From(document.Proposals.Where(p => p.Detector == FakeDetector.DetectorId)
+                .Select(p => (p.Round, p.Side, (IReadOnlyDictionary<string, string>)p.Labels)))
+            : null;
+
     /// <summary>The detector-set fingerprint for a map's demos under the profile and regions in force.</summary>
     /// <param name="map">The map, or null.</param>
     public string FingerprintFor(string? map) => SuggestionsFingerprint.Compose(_profile(), TableFor(map));
@@ -595,11 +616,16 @@ public sealed class SuggestedTagsService : IExtensionPass
             FrameCount = document.Clock.FrameCount
         };
 
-    // The pending count follows every verdict, so the index can say "12 pending" without a file read.
+    // The pending count follows every verdict, so the index can say "12 pending" without a file read. Under the
+    // build's lock: a build counts before it writes, so a verdict recounted between the two would be stamped over
+    // with the build's older count, and a recount of the proposals a build is replacing would stamp over its own.
     private void AfterVerdict(string path, string? sha256)
     {
-        int pending = LoadCore(path, sha256).Set.Pending.Count;
-        Proposals.SetCount(path, pending);
+        lock (BuildLock(path))
+        {
+            int pending = LoadCore(path, sha256).Set.Pending.Count;
+            Proposals.SetCount(path, pending);
+        }
 
         RaiseChanged(path);
     }
@@ -829,7 +855,8 @@ public sealed class SuggestedTagsService : IExtensionPass
             Demo = new ProposalDemoHeader
             {
                 Sha256 = Normalize(record.Sha256),
-                StableKey = DemoKeys.StableKey(path),
+                // Only while unhashed: a path key does not travel with a library transfer.
+                StableKey = Normalize(record.Sha256) is null ? DemoKeys.StableKey(path) : null,
                 FileName = Path.GetFileName(path),
                 SizeBytes = record.FileSizeBytes
             },

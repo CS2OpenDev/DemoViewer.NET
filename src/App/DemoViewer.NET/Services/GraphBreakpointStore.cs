@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using DemoViewer.NET.Debugging;
 using DemoViewer.NET.Playback2D;
+using DemoViewer.NET.Services.Transfer;
 using DemoViewer.NET.ViewModels;
 
 #endregion
@@ -100,6 +101,10 @@ public sealed class GraphBreakpointStore
         WriteIndented = true, Converters = { new JsonStringEnumConverter() }
     };
 
+    // Held across each read-merge-write of the file. Static, because the Analysis tab's store and a transfer
+    // import's are two instances over the one file, and a merge that read before the other wrote drops it.
+    private static readonly Lock _writeGate = new();
+
     private readonly string? _path;
 
     /// <summary>
@@ -124,6 +129,13 @@ public sealed class GraphBreakpointStore
         // never fires for an unpackaged or portable run. Doing it here too makes the outcome the same
         // everywhere, and the call is a no-op once the legacy file is gone.
         MigrateLegacyFile();
+    }
+
+    /// <summary>A store over <paramref name="path" />, with no legacy migration: for a transfer import and tests.</summary>
+    /// <param name="path">The breakpoints file, or null for none.</param>
+    internal GraphBreakpointStore(string? path)
+    {
+        _path = path;
     }
 
     /// <summary>
@@ -153,15 +165,31 @@ public sealed class GraphBreakpointStore
             return;
         }
 
+        Dictionary<string, List<LegacyGraphBreakpoint>>? legacyByDemo;
         try
         {
-            Dictionary<string, List<LegacyGraphBreakpoint>>? legacyByDemo =
-                JsonSerializer.Deserialize<Dictionary<string, List<LegacyGraphBreakpoint>>>(
-                    File.ReadAllText(legacy), _options);
+            legacyByDemo = JsonSerializer.Deserialize<Dictionary<string, List<LegacyGraphBreakpoint>>>(
+                File.ReadAllText(legacy), _options);
+        }
+        catch (Exception ex) when (ex is JsonException or NotSupportedException)
+        {
+            // A legacy file that cannot be parsed cannot be carried. Fall through to the delete: the
+            // alternative is re-attempting a failing parse on every launch, forever.
+            legacyByDemo = null;
+        }
+        catch
+        {
+            // The file is there and was not read this time (in use, access denied). It is the only copy
+            // of what it holds, so it stays for the next launch.
+            return;
+        }
 
-            if (legacyByDemo is { Count: > 0 })
+        if (legacyByDemo is { Count: > 0 })
+        {
+            try
             {
-                Dictionary<string, List<PersistedGraphBreakpoint>> merged = ReadAllFrom(current);
+                using Lock.Scope gate = _writeGate.EnterScope();
+                bool readable = TryReadAllFrom(current, out Dictionary<string, List<PersistedGraphBreakpoint>> merged);
                 foreach ((string demoKey, List<LegacyGraphBreakpoint> records) in legacyByDemo)
                 {
                     if (merged.ContainsKey(demoKey))
@@ -176,14 +204,15 @@ public sealed class GraphBreakpointStore
                     }
                 }
 
-                Directory.CreateDirectory(Path.GetDirectoryName(current)!);
-                File.WriteAllText(current, JsonSerializer.Serialize(merged, _options));
+                Write(current, readable, JsonSerializer.SerializeToUtf8Bytes(merged, _options));
             }
-        }
-        catch
-        {
-            // A legacy file that cannot be read cannot be carried. Fall through to the delete: the
-            // alternative is re-attempting a failing parse on every launch, forever.
+            catch
+            {
+                // Nothing was carried: the disk is full, the new file is in use, or one that does not
+                // read could not be moved aside. Deleting the legacy file now would destroy the
+                // breakpoints this method exists to keep, so it stays and the next launch tries again.
+                return;
+            }
         }
 
         try
@@ -215,18 +244,34 @@ public sealed class GraphBreakpointStore
             return;
         }
 
-        Dictionary<string, List<PersistedGraphBreakpoint>> merged = Merge(
-            ReadAll(), demoKey, [.. breakpoints.Select(PersistedGraphBreakpoint.From)]);
-
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-            File.WriteAllText(_path, JsonSerializer.Serialize(merged, _options));
+            lock (_writeGate)
+            {
+                bool readable = TryReadAllFrom(_path, out Dictionary<string, List<PersistedGraphBreakpoint>> all);
+                Dictionary<string, List<PersistedGraphBreakpoint>> merged = Merge(
+                    all, demoKey, [.. breakpoints.Select(PersistedGraphBreakpoint.From)]);
+                Write(_path, readable, JsonSerializer.SerializeToUtf8Bytes(merged, _options));
+            }
         }
         catch
         {
             // Persistence is best-effort; never crash the app on a write failure.
         }
+    }
+
+    // Caller holds the write gate. A file that is there but did not read is moved aside before anything is
+    // written: it was merged as empty, so writing over it would replace every demo's breakpoints with the one
+    // set in hand. Throws when it cannot be moved, and then nothing is written.
+    private static void Write(string path, bool readable, byte[] content)
+    {
+        if (!readable)
+        {
+            File.Move(path, $"{path}.unreadable-{DateTime.UtcNow.Ticks}");
+        }
+
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        AtomicFile.WriteAllBytes(path, content);
     }
 
     /// <summary>
@@ -257,25 +302,131 @@ public sealed class GraphBreakpointStore
         return result;
     }
 
+    /// <summary>Every demo's breakpoints, keyed by content hash. Empty when none or unavailable.</summary>
+    public IReadOnlyDictionary<string, List<PersistedGraphBreakpoint>> LoadAll() => ReadAll();
+
+    /// <summary>A breakpoints map in this store's file format, e.g. a transfer bundle's copy.</summary>
+    /// <param name="json">The file's bytes.</param>
+    /// <exception cref="JsonException">The bytes are not a breakpoints map.</exception>
+    public static Dictionary<string, List<PersistedGraphBreakpoint>> Parse(ReadOnlySpan<byte> json) =>
+        WithoutNulls(JsonSerializer.Deserialize<Dictionary<string, List<PersistedGraphBreakpoint>>>(json, _options)
+            ?? throw new JsonException("Empty breakpoints file."));
+
+    /// <summary>A breakpoints map as this store writes its file.</summary>
+    /// <param name="byDemo">The map.</param>
+    public static byte[] Serialize(IReadOnlyDictionary<string, List<PersistedGraphBreakpoint>> byDemo) =>
+        JsonSerializer.SerializeToUtf8Bytes(byDemo, _options);
+
+    /// <summary>
+    ///     Merges imported breakpoints into the file in one write. A demo with none here takes the imported set; one
+    ///     with its own keeps it under <see cref="ConflictPolicy.KeepMine" />, is replaced under
+    ///     <see cref="ConflictPolicy.TakeImported" />, and under <see cref="ConflictPolicy.KeepBoth" /> keeps its
+    ///     own and adds the imported breakpoints at places it has none, so a node or edge never gets two.
+    /// </summary>
+    /// <param name="imported">The imported breakpoints by content hash.</param>
+    /// <param name="policy">What a demo with breakpoints on both sides keeps.</param>
+    /// <returns>The content hashes whose breakpoints changed.</returns>
+    public IReadOnlyList<string> ImportMerge(IReadOnlyDictionary<string, List<PersistedGraphBreakpoint>> imported,
+        ConflictPolicy policy)
+    {
+        ArgumentNullException.ThrowIfNull(imported);
+        if (_path is null)
+        {
+            return [];
+        }
+
+        using Lock.Scope gate = _writeGate.EnterScope();
+        bool readable = TryReadAllFrom(_path, out Dictionary<string, List<PersistedGraphBreakpoint>> read);
+        Dictionary<string, List<PersistedGraphBreakpoint>> all = new(read, StringComparer.Ordinal);
+        List<string> changed = [];
+        foreach ((string demoKey, List<PersistedGraphBreakpoint>? list) in imported)
+        {
+            List<PersistedGraphBreakpoint> theirs = [.. (list ?? []).Where(b => b is not null)];
+            if (theirs.Count == 0)
+            {
+                continue;
+            }
+
+            List<PersistedGraphBreakpoint>? mine = all.GetValueOrDefault(demoKey);
+            List<PersistedGraphBreakpoint>? next = mine is not { Count: > 0 } ? [.. theirs]
+                : policy switch
+                {
+                    ConflictPolicy.TakeImported => [.. theirs],
+                    ConflictPolicy.KeepBoth =>
+                        [.. mine, .. theirs.Where(t => !mine.Exists(m => SameLocation(m, t))).DistinctBy(Location)],
+                    _ => null
+                };
+            if (next is not null && (mine is null || !mine.SequenceEqual(next)))
+            {
+                all[demoKey] = next;
+                changed.Add(demoKey);
+            }
+        }
+
+        if (changed.Count > 0)
+        {
+            Write(_path, readable, Serialize(all));
+        }
+
+        return changed;
+    }
+
+    // Where a breakpoint sits, as the graph finds one: a node by its key, an edge by its ends and labels. A graph
+    // holds one breakpoint per place, so its condition and enabled state are not part of it.
+    private static (GraphBreakpointTarget, string?, string?, string?, string?, string?) Location(
+        PersistedGraphBreakpoint bp) =>
+        bp.TargetKind == GraphBreakpointTarget.Node
+            ? (bp.TargetKind, bp.NodeKey, null, null, null, null)
+            : (bp.TargetKind, null, bp.EdgeSourceKey, bp.EdgeDestKey, bp.EdgeLabel, bp.EdgeConditionLabel);
+
+    private static bool SameLocation(PersistedGraphBreakpoint a, PersistedGraphBreakpoint b) =>
+        Location(a) == Location(b);
+
     private Dictionary<string, List<PersistedGraphBreakpoint>> ReadAll() => ReadAllFrom(_path);
+
+    // The serializer lets a JSON null through for a demo's list and for its items. Neither is a breakpoint, and
+    // every reader and the merge expect none, so a file from a bundle or an older write loses them here.
+    private static Dictionary<string, List<PersistedGraphBreakpoint>> WithoutNulls(
+        Dictionary<string, List<PersistedGraphBreakpoint>> byDemo)
+    {
+        Dictionary<string, List<PersistedGraphBreakpoint>> clean = new(StringComparer.Ordinal);
+        foreach ((string demoKey, List<PersistedGraphBreakpoint>? list) in byDemo)
+        {
+            if (list is not null)
+            {
+                clean[demoKey] = [.. list.Where(b => b is not null)];
+            }
+        }
+
+        return clean;
+    }
 
     private static Dictionary<string, List<PersistedGraphBreakpoint>> ReadAllFrom(string? path)
     {
+        TryReadAllFrom(path, out Dictionary<string, List<PersistedGraphBreakpoint>> all);
+        return all;
+    }
+
+    // False when the file is there but does not read, which a writer has to tell apart from a file that is
+    // absent or empty. The map is empty then, as it is for a reader.
+    private static bool TryReadAllFrom(string? path, out Dictionary<string, List<PersistedGraphBreakpoint>> all)
+    {
+        all = new Dictionary<string, List<PersistedGraphBreakpoint>>(StringComparer.Ordinal);
         if (path is null || !File.Exists(path))
         {
-            return new Dictionary<string, List<PersistedGraphBreakpoint>>(StringComparer.Ordinal);
+            return true;
         }
 
         try
         {
-            return JsonSerializer.Deserialize<Dictionary<string, List<PersistedGraphBreakpoint>>>(
+            all = WithoutNulls(JsonSerializer.Deserialize<Dictionary<string, List<PersistedGraphBreakpoint>>>(
                     File.ReadAllText(path), _options)
-                ?? new Dictionary<string, List<PersistedGraphBreakpoint>>(StringComparer.Ordinal);
+                ?? all);
+            return true;
         }
         catch
         {
-            return new Dictionary<string, List<PersistedGraphBreakpoint>>(StringComparer
-                .Ordinal); // best-effort restore
+            return false; // best-effort restore
         }
     }
 }

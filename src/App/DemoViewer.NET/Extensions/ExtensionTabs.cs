@@ -54,6 +54,8 @@ public static class ExtensionTabs
             Order = tab.Order,
             Placement = tab.Placement,
             HostId = tab.HostId,
+            // A copy is never null: an extension that set the list to null gets the never-renamed default.
+            PreviousTabIds = tab.PreviousTabIds is { } previous ? [.. previous] : [],
             // A tab follows one of the extension's own features, its master switch when it names none or names
             // another owner's, so an extension that is off shows nothing.
             FeatureId = guard.OwnFeature("tab", tab.FeatureId),
@@ -112,6 +114,35 @@ public static class ExtensionTabs
         else
         {
             tab.Deactivate();
+        }
+    }
+
+    /// <summary>
+    ///     Hands <paramref name="state" /> to <paramref name="tab" />'s already-built view model, as its extension's
+    ///     when it has one. A throw is swallowed, as <see cref="WorkspaceTabDescriptor.Activate" /> swallows one
+    ///     from a restore: session state is a convenience, and a bad blob must not cost the user the tab.
+    /// </summary>
+    internal static void Restore(WorkspaceTabDescriptor tab, object state)
+    {
+        ArgumentNullException.ThrowIfNull(tab);
+        if (tab.TabViewModel is not { } viewModel)
+        {
+            return;
+        }
+
+        if (ExtensionGuards.For(tab) is { } guard)
+        {
+            guard.Run("tab session restore", () => viewModel.RestoreState(state));
+            return;
+        }
+
+        try
+        {
+            viewModel.RestoreState(state);
+        }
+        catch (Exception)
+        {
+            // The same backstop as Activate's: the blob was written by a previous build and may not fit.
         }
     }
 

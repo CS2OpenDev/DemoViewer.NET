@@ -44,7 +44,7 @@ public sealed class TagStore
     public const int SchemaVersion = 1;
 
     /// <summary>The sidecar extension, after the hash.</summary>
-    private const string SidecarExtension = ".dvtag.json";
+    internal const string SidecarExtension = ".dvtag.json";
 
     /// <summary>The reserved human label group that links an instance to a strat.</summary>
     public const string StratGroup = "strat";
@@ -53,7 +53,7 @@ public sealed class TagStore
     public const int VerdictsSchemaVersion = 1;
 
     /// <summary>The verdicts file extension, after the hash.</summary>
-    private const string VerdictsExtension = ".verdicts.json";
+    internal const string VerdictsExtension = ".verdicts.json";
 
     private readonly Dictionary<string, TagSession> _checkedOut = new(StringComparer.Ordinal);
     private readonly Lock _gate = new();
@@ -75,6 +75,8 @@ public sealed class TagStore
     // Serializes whole read-modify-write cycles, the DemoCacheStore._rmwGate pattern; Save takes it too so
     // an Update and an autosave of one document cannot interleave their replace.
     private readonly Lock _rmwGate = new();
+
+    private static readonly TimeSpan _rowSlack = TimeSpan.FromSeconds(5);
 
     private readonly IExtensionFolder? _folder;
 
@@ -109,9 +111,9 @@ public sealed class TagStore
     }
 
     // Relative to the store folder, which is the only thing the host resolves paths against.
-    private const string IndexFileName = "index.json";
-    private const string DemosFolderName = "demos";
-    private const string VerdictsFolderName = "verdicts";
+    internal const string IndexFileName = "index.json";
+    internal const string DemosFolderName = "demos";
+    internal const string VerdictsFolderName = "verdicts";
 
     /// <summary>
     ///     Raised through the post delegate after a save or a delete, with the hash that changed, or once
@@ -313,7 +315,10 @@ public sealed class TagStore
     /// </summary>
     /// <param name="sha256">Lowercase-hex SHA-256 of the demo.</param>
     /// <param name="mutate">The change.</param>
-    /// <returns>False when the write failed or there was no document; a posted change reports true.</returns>
+    /// <returns>
+    ///     False when the write failed or there was no document; a posted change reports true. A post that finds
+    ///     the session no longer holding that demo is written through the store instead.
+    /// </returns>
     public bool Update(string sha256, Action<TagDocument> mutate)
     {
         ArgumentException.ThrowIfNullOrEmpty(sha256);
@@ -321,27 +326,31 @@ public sealed class TagStore
 
         string key = Normalize(sha256);
         TagSession? holder;
-        lock (_gate)
-        {
-            holder = _checkedOut.GetValueOrDefault(key);
-        }
 
-        if (holder is not null)
-        {
-            _post(() => holder.ApplyExternal(mutate));
-            return true;
-        }
-
+        // The holder is read under the gate the write runs under, the one LoadAndCheckOut holds: read before it,
+        // a session could load the document and take it between "nobody holds it" and this write, and its next
+        // save would replace the file without the change.
         lock (_rmwGate)
         {
-            if (TryLoad(key) is not { } document)
+            lock (_gate)
             {
-                return false;
+                holder = _checkedOut.GetValueOrDefault(key);
             }
 
-            mutate(document);
-            return Save(document);
+            if (holder is null)
+            {
+                if (TryLoad(key) is not { } document)
+                {
+                    return false;
+                }
+
+                mutate(document);
+                return Save(document);
+            }
         }
+
+        _post(() => ApplyRouted(key, holder, mutate, null));
+        return true;
     }
 
     /// <summary>
@@ -349,7 +358,8 @@ public sealed class TagStore
     ///     Suggested Tags accept path, which writes from outside any session. When a session holds the
     ///     document the instance is posted to it (outside its undo history, then autosaved), the
     ///     <see cref="Update" /> rule; otherwise it is a read-modify-write here. False when the write
-    ///     failed or the hash is refused; a posted add reports true, the session owning the save.
+    ///     failed or the hash is refused; a posted add reports true, the session owning the save. A post that
+    ///     finds the session no longer holding that demo is written through the store instead.
     /// </summary>
     /// <param name="demo">The demo's identity; names the document.</param>
     /// <param name="clock">The clock the instance's ticks are on; stamped on a fresh document.</param>
@@ -363,22 +373,58 @@ public sealed class TagStore
         string key = Normalize(demo.Sha256);
         TagInstance copy = instance.Clone();
         TagSession? holder;
-        lock (_gate)
+
+        // As Update: the holder read and the write are one step against a session's load and check-out.
+        lock (_rmwGate)
         {
-            holder = _checkedOut.GetValueOrDefault(key);
+            lock (_gate)
+            {
+                holder = _checkedOut.GetValueOrDefault(key);
+            }
+
+            if (holder is null)
+            {
+                TagDocument document = LoadOrCreate(demo, clock);
+                document.Instances.Add(copy);
+                return Save(document);
+            }
         }
 
-        if (holder is not null)
+        _post(() => ApplyRouted(key, holder, document => document.Instances.Add(copy.Clone()),
+            () => LoadOrCreate(demo, clock)));
+        return true;
+    }
+
+    // On the thread the sessions live on. The holder was read when the change was routed; by the time the post
+    // runs it may have let that demo go, or attached another, and the document it holds is then not the one the
+    // change was made for. A session that took the demo since gets the change; with none, the demo's document
+    // was flushed and released, so this is the read-modify-write the caller would have run itself. Without
+    // create a hash with no document is left alone, the Update rule.
+    private void ApplyRouted(string key, TagSession holder, Action<TagDocument> mutate, Func<TagDocument>? create)
+    {
+        if (holder.TryApplyExternal(key, mutate))
         {
-            _post(() => holder.ApplyExternal(document => document.Instances.Add(copy.Clone())));
-            return true;
+            return;
+        }
+
+        TagSession? current;
+        lock (_gate)
+        {
+            current = _checkedOut.GetValueOrDefault(key);
+        }
+
+        if (current is not null && current.TryApplyExternal(key, mutate))
+        {
+            return;
         }
 
         lock (_rmwGate)
         {
-            TagDocument document = LoadOrCreate(demo, clock);
-            document.Instances.Add(copy);
-            return Save(document);
+            if ((create is null ? TryLoad(key) : create()) is { } document)
+            {
+                mutate(document);
+                Save(document);
+            }
         }
     }
 
@@ -428,6 +474,7 @@ public sealed class TagStore
                 JsonSerializer.Deserialize(json, TagJsonContext.Default.SuggestionVerdictDocument);
             return document?.Demo is { Sha256.Length: > 0 } demo
                 && string.Equals(Normalize(demo.Sha256), key, StringComparison.Ordinal)
+                && IsWellFormed(document)
                     ? document
                     : null;
         }
@@ -520,6 +567,297 @@ public sealed class TagStore
             return false;
         }
     }
+
+    /// <summary>
+    ///     Imports one demo's tag document and verdicts from a staged Library Transfer bundle laid out like
+    ///     this store (<c>demos/</c>, <c>verdicts/</c>). See the text overload for the rules.
+    /// </summary>
+    /// <param name="sha256">Lowercase-hex SHA-256 of the demo.</param>
+    /// <param name="staged">The bundle's read-only copy of the tags store.</param>
+    /// <param name="policy">What to do when this machine already holds a different copy.</param>
+    public TagImportResult Import(string sha256, IExtensionFolder staged, ImportConflictPolicy policy)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(sha256);
+        ArgumentNullException.ThrowIfNull(staged);
+        if (!IsSha256(sha256))
+        {
+            return TagImportResult.NotAHash(sha256);
+        }
+
+        string key = Normalize(sha256);
+        string? tags;
+        string? verdicts;
+        try
+        {
+            tags = FolderText.Read(staged, SidecarIn(key));
+            verdicts = FolderText.Read(staged, VerdictsIn(key));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return new TagImportResult(TagImportOutcome.Refused, TagImportOutcome.Refused,
+                [$"tags for {key}: the bundle's copy could not be read"]);
+        }
+
+        return Import(key, tags, verdicts, policy);
+    }
+
+    /// <summary>
+    ///     Imports one demo's tag document and verdicts from another machine. Never throws for I/O.
+    ///     <list type="bullet">
+    ///         <item>
+    ///             A demo whose tagger is open is skipped whole: the session is the single writer, and its next
+    ///             autosave would overwrite whatever this wrote.
+    ///         </item>
+    ///         <item>
+    ///             An imported file is checked as a load checks it: it must parse and name this demo. One that
+    ///             names another demo is refused, never written under this hash.
+    ///         </item>
+    ///         <item>
+    ///             A local file that is unreadable or names another demo is never overwritten, whatever the
+    ///             policy, for the reason <see cref="Save" /> declines it.
+    ///         </item>
+    ///         <item>
+    ///             <see cref="ImportConflictPolicy.KeepMine" /> keeps a local file whole and writes the imported
+    ///             one only where there is none. <see cref="ImportConflictPolicy.TakeImported" /> replaces it.
+    ///             <see cref="ImportConflictPolicy.KeepBoth" /> adds the instances whose id is new and the
+    ///             verdicts whose key is new; a clash keeps the local one. KeepBoth keeps the local file when
+    ///             the two were written against different parses (the ticks would not line up) or the
+    ///             imported one by a newer build.
+    ///         </item>
+    ///     </list>
+    ///     Re-importing the same files changes nothing. The index row is refreshed through <see cref="Save" />;
+    ///     the caller calls <see cref="SaveIndex" /> once after the whole import, as a session does on detach.
+    /// </summary>
+    /// <param name="sha256">Lowercase-hex SHA-256 of the demo.</param>
+    /// <param name="tagsJson">The imported <c>.dvtag.json</c> text, or null when the bundle has none.</param>
+    /// <param name="verdictsJson">The imported <c>.verdicts.json</c> text, or null when the bundle has none.</param>
+    /// <param name="policy">What to do when this machine already holds a different copy.</param>
+    public TagImportResult Import(string sha256, string? tagsJson, string? verdictsJson, ImportConflictPolicy policy)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(sha256);
+
+        // The hash comes from a bundle and becomes a file name, so it is checked rather than trusted.
+        if (!IsSha256(sha256))
+        {
+            return TagImportResult.NotAHash(sha256);
+        }
+
+        string key = Normalize(sha256);
+        if (tagsJson is null && verdictsJson is null)
+        {
+            return new TagImportResult(TagImportOutcome.None, TagImportOutcome.None, []);
+        }
+
+        List<string> notes = [];
+        lock (_rmwGate)
+        {
+            bool open;
+            lock (_gate)
+            {
+                open = _checkedOut.ContainsKey(key);
+            }
+
+            if (open)
+            {
+                notes.Add($"tags for {key}: skipped, the demo is open in the Round Tagger");
+                TagImportOutcome skipped = TagImportOutcome.CheckedOut;
+                return new TagImportResult(tagsJson is null ? TagImportOutcome.None : skipped,
+                    verdictsJson is null ? TagImportOutcome.None : skipped, notes);
+            }
+
+            TagImportOutcome tags = tagsJson is null
+                ? TagImportOutcome.None
+                : ImportDocument(key, tagsJson, policy, notes);
+            TagImportOutcome verdicts = verdictsJson is null
+                ? TagImportOutcome.None
+                : ImportVerdicts(key, verdictsJson, policy, notes);
+            return new TagImportResult(tags, verdicts, notes);
+        }
+    }
+
+    // Under _rmwGate.
+    private TagImportOutcome ImportDocument(string key, string json, ImportConflictPolicy policy, List<string> notes)
+    {
+        TagDocument? imported = Parse(json);
+        if (imported is null)
+        {
+            notes.Add($"tags for {key}: the imported file could not be read");
+            return TagImportOutcome.Refused;
+        }
+
+        if (!string.Equals(Normalize(imported.Demo.Sha256), key, StringComparison.Ordinal))
+        {
+            notes.Add($"tags for {key}: the imported file names another demo");
+            return TagImportOutcome.Refused;
+        }
+
+        imported.Demo.Sha256 = key;
+        TagLoadResult local = Load(key, ClockIdentity.Unknown);
+        if (local.Unreadable || local.DemoMismatch)
+        {
+            notes.Add($"tags for {key}: the local file cannot be read or names another demo, so it was left alone");
+            return TagImportOutcome.Refused;
+        }
+
+        if (local.Document is not { } mine)
+        {
+            return Saved(key, imported, TagImportOutcome.Added, notes);
+        }
+
+        if (string.Equals(Serialize(mine), Serialize(imported), StringComparison.Ordinal))
+        {
+            return TagImportOutcome.Unchanged;
+        }
+
+        switch (policy)
+        {
+            case ImportConflictPolicy.TakeImported:
+                return Saved(key, imported, TagImportOutcome.Replaced, notes);
+
+            case ImportConflictPolicy.KeepBoth:
+                if (!mine.Clock.ToClock().Matches(imported.Clock.ToClock()))
+                {
+                    notes.Add($"tags for {key}: kept this machine's copy, the imported one is from a different parse");
+                    return TagImportOutcome.KeptMine;
+                }
+
+                if (imported.SchemaVersion > SchemaVersion)
+                {
+                    notes.Add($"tags for {key}: kept this machine's copy, the imported one is from a newer build");
+                    return TagImportOutcome.KeptMine;
+                }
+
+                HashSet<Guid> known = [.. mine.Instances.Select(i => i.Id)];
+                List<TagInstance> added = [.. imported.Instances.Where(i => known.Add(i.Id))];
+                if (added.Count == 0)
+                {
+                    return TagImportOutcome.Unchanged;
+                }
+
+                mine.Instances.AddRange(added);
+                return Saved(key, mine, TagImportOutcome.Merged, notes);
+
+            default:
+                notes.Add($"tags for {key}: kept this machine's copy");
+                return TagImportOutcome.KeptMine;
+        }
+    }
+
+    // Under _rmwGate.
+    private TagImportOutcome ImportVerdicts(string key, string json, ImportConflictPolicy policy, List<string> notes)
+    {
+        SuggestionVerdictDocument? imported;
+        try
+        {
+            imported = JsonSerializer.Deserialize(json, TagJsonContext.Default.SuggestionVerdictDocument);
+        }
+        catch (JsonException)
+        {
+            imported = null;
+        }
+
+        if (imported?.Demo is not { Sha256.Length: > 0 } demo || !IsWellFormed(imported))
+        {
+            notes.Add($"verdicts for {key}: the imported file could not be read");
+            return TagImportOutcome.Refused;
+        }
+
+        if (!string.Equals(Normalize(demo.Sha256), key, StringComparison.Ordinal))
+        {
+            notes.Add($"verdicts for {key}: the imported file names another demo");
+            return TagImportOutcome.Refused;
+        }
+
+        imported.Demo.Sha256 = key;
+        bool exists;
+        if (_folder is null)
+        {
+            lock (_gate)
+            {
+                exists = _memoryVerdicts.ContainsKey(key);
+            }
+        }
+        else
+        {
+            exists = _folder.FileExists(VerdictsIn(key));
+        }
+
+        if (LoadVerdicts(key) is not { } mine)
+        {
+            notes.Add($"verdicts for {key}: the local file cannot be read or names another demo, so it was left alone");
+            return TagImportOutcome.Refused;
+        }
+
+        if (!exists)
+        {
+            return WrittenVerdicts(key, imported, TagImportOutcome.Added, notes);
+        }
+
+        if (string.Equals(SerializeVerdicts(mine), SerializeVerdicts(imported), StringComparison.Ordinal))
+        {
+            return TagImportOutcome.Unchanged;
+        }
+
+        switch (policy)
+        {
+            case ImportConflictPolicy.TakeImported:
+                return WrittenVerdicts(key, imported, TagImportOutcome.Replaced, notes);
+
+            case ImportConflictPolicy.KeepBoth:
+                if (imported.SchemaVersion > VerdictsSchemaVersion)
+                {
+                    notes.Add($"verdicts for {key}: kept this machine's copy, the imported one is from a newer build");
+                    return TagImportOutcome.KeptMine;
+                }
+
+                bool added = false;
+                foreach ((string proposal, SuggestionVerdict verdict) in imported.Verdicts)
+                {
+                    added |= mine.Verdicts.TryAdd(proposal, verdict);
+                }
+
+                return added
+                    ? WrittenVerdicts(key, mine, TagImportOutcome.Merged, notes)
+                    : TagImportOutcome.Unchanged;
+
+            default:
+                notes.Add($"verdicts for {key}: kept this machine's copy");
+                return TagImportOutcome.KeptMine;
+        }
+    }
+
+    // Under _rmwGate.
+    private TagImportOutcome Saved(string key, TagDocument document, TagImportOutcome outcome, List<string> notes)
+    {
+        if (Save(document))
+        {
+            return outcome;
+        }
+
+        notes.Add($"tags for {key}: the write failed");
+        return TagImportOutcome.Failed;
+    }
+
+    // Under _rmwGate.
+    private TagImportOutcome WrittenVerdicts(string key, SuggestionVerdictDocument document, TagImportOutcome outcome,
+        List<string> notes)
+    {
+        if (WriteVerdicts(key, document))
+        {
+            return outcome;
+        }
+
+        notes.Add($"verdicts for {key}: the write failed");
+        return TagImportOutcome.Failed;
+    }
+
+    private static string Serialize(TagDocument document) =>
+        JsonSerializer.Serialize(document, TagJsonContext.Default.TagDocument);
+
+    private static string SerializeVerdicts(SuggestionVerdictDocument document) =>
+        JsonSerializer.Serialize(document, TagJsonContext.Default.SuggestionVerdictDocument);
+
+    private static bool IsSha256(string value) => value.Length == 64 && value.All(char.IsAsciiHexDigit);
 
     /// <summary>Deletes a document and its index row. Best-effort; false when there was nothing to delete.</summary>
     /// <param name="sha256">Lowercase-hex SHA-256 of the demo.</param>
@@ -664,6 +1002,26 @@ public sealed class TagStore
         return new CheckOutScope(this, key, session);
     }
 
+    /// <summary>
+    ///     <see cref="Load" /> and <see cref="CheckOut" /> as one step: what a session attaches with. Under the gate
+    ///     every write through the store takes, so a write either lands before the read and is in what the session
+    ///     loads, or finds the session holding the document and is routed to it.
+    /// </summary>
+    /// <param name="sha256">Lowercase-hex SHA-256 of the demo.</param>
+    /// <param name="current">The clock the session's parse is on.</param>
+    /// <param name="session">The session taking the document.</param>
+    /// <param name="checkOut">The handle <see cref="CheckOut" /> returns.</param>
+    internal TagLoadResult LoadAndCheckOut(string sha256, ClockIdentity current, TagSession session,
+        out IDisposable checkOut)
+    {
+        lock (_rmwGate)
+        {
+            TagLoadResult result = Load(sha256, current);
+            checkOut = CheckOut(sha256, session);
+            return result;
+        }
+    }
+
     private static string Normalize(string sha256) => sha256.ToLowerInvariant();
 
     private static TagDocument? Parse(string json)
@@ -674,13 +1032,35 @@ public sealed class TagStore
 
             // A document without a demo header cannot be matched to anything, so it is as unreadable as
             // a truncated one.
-            return document?.Demo is { Sha256.Length: > 0 } ? document : null;
+            return document?.Demo is { Sha256.Length: > 0 } && IsWellFormed(document) ? document : null;
         }
         catch (JsonException)
         {
             return null;
         }
     }
+
+    // A sidecar can come from someone else's bundle, and JSON null lands in a property or in a list as it
+    // is, whatever the annotations say. Every reader walks these without a null check, the index projection
+    // in this class's constructor among them, so a document carrying one is unreadable, not half-loaded.
+    private static bool IsWellFormed(TagDocument document) =>
+        document.Clock is { Kind: not null }
+        && document.Instances is { } instances
+        && instances.TrueForAll(static i => i is { Code: not null, Source: not null }
+            && HasLabels(i.Labels)
+            && HasLabels(i.Facts)
+            && i.Positions is { } positions && !positions.Contains(null!)
+            && i.Movements is { } movements
+            && movements.TrueForAll(static m => m is { From: not null, To: not null }));
+
+    // As IsWellFormed above, for a verdicts file: a JSON null as the map or as a verdict deserializes, survives a
+    // rewrite (WhenWritingNull does not reach dictionary values), and throws in every reader after.
+    private static bool IsWellFormed(SuggestionVerdictDocument document) =>
+        document.Verdicts is { } verdicts
+        && verdicts.Values.All(static v => v is { Verdict: not null, Detector: not null });
+
+    private static bool HasLabels(List<TagLabel>? labels) =>
+        labels is not null && labels.TrueForAll(static l => l is { Group: not null, Value: not null });
 
     // Materialized here: the listing is lazy, and a folder that vanishes mid-walk must read as empty
     // rather than throw out of the caller's loop.
@@ -762,14 +1142,15 @@ public sealed class TagStore
 
         lock (_gate)
         {
-            foreach (TagIndexEntry entry in file.Entries.Where(e => !string.IsNullOrEmpty(e.Sha256)))
+            foreach (TagIndexEntry entry in file.Entries.Where(e => !string.IsNullOrEmpty(e?.Sha256)))
             {
                 _index[Normalize(entry.Sha256)] = entry;
             }
         }
 
-        // Reconcile against the listing, which costs no reads: a sidecar the index does not name (a crash
-        // after its write and before SaveIndex) is read and added, and a row whose file is gone is dropped.
+        // Reconcile against the listing, which costs no reads: a sidecar the index does not name, or one
+        // written since its row was (a crash after its write and before SaveIndex either way), is read and
+        // its row replaced, and a row whose file is gone is dropped.
         HashSet<string> onDisk = new(StringComparer.Ordinal);
         bool changed = false;
         foreach (string sidecar in EnumerateSidecars(_folder))
@@ -777,13 +1158,13 @@ public sealed class TagStore
             string name = Path.GetFileName(sidecar);
             string key = Normalize(name[..^SidecarExtension.Length]);
             onDisk.Add(key);
-            bool known;
+            TagIndexEntry? row;
             lock (_gate)
             {
-                known = _index.ContainsKey(key);
+                row = _index.GetValueOrDefault(key);
             }
 
-            if (!known)
+            if (row is null || WrittenAfter(sidecar, row))
             {
                 IndexFile(sidecar);
                 changed = true;
@@ -802,6 +1183,23 @@ public sealed class TagStore
         if (changed)
         {
             SaveIndex();
+        }
+    }
+
+    // index.json is written on detach and at shutdown only, so a killed process leaves a row behind its file,
+    // with the codes and strat links of the save before. Save stamps the row within milliseconds of writing the
+    // file; a file much newer than that was written since.
+    private bool WrittenAfter(string sidecar, TagIndexEntry row)
+    {
+        try
+        {
+            // A file that is not there answers no time at all, which is never after the row.
+            return (_folder!.LastWriteTimeUtc(sidecar) ?? DateTime.MinValue)
+                > row.ModifiedUtc.ToUniversalTime() + _rowSlack;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return true;
         }
     }
 
@@ -894,4 +1292,45 @@ public sealed record TagLoadResult(
 {
     /// <summary>Nothing stored, nothing wrong.</summary>
     public static TagLoadResult Empty() => new(null, false, false, false, TagStore.SchemaVersion);
+}
+
+/// <summary>What <see cref="TagStore.Import(string, string?, string?, ImportConflictPolicy)" /> did with one file.</summary>
+public enum TagImportOutcome
+{
+    /// <summary>The bundle had no such file.</summary>
+    None,
+
+    /// <summary>This machine had none; the imported file was written.</summary>
+    Added,
+
+    /// <summary>The imported file replaced a different local one.</summary>
+    Replaced,
+
+    /// <summary>The imported instances or verdicts that were new here were added.</summary>
+    Merged,
+
+    /// <summary>Nothing to do: the same file, or nothing new in it.</summary>
+    Unchanged,
+
+    /// <summary>The copies differ and the local one was kept.</summary>
+    KeptMine,
+
+    /// <summary>The demo is open in the Round Tagger.</summary>
+    CheckedOut,
+
+    /// <summary>The imported file is invalid, or the local one may not be overwritten.</summary>
+    Refused,
+
+    /// <summary>The write failed; the local file stands.</summary>
+    Failed
+}
+
+/// <summary>The outcome of importing one demo's tags.</summary>
+/// <param name="Tags">What happened to the <c>.dvtag.json</c> document.</param>
+/// <param name="Verdicts">What happened to the <c>.verdicts.json</c> file.</param>
+/// <param name="Notes">Lines for the import report: every file that was kept, skipped, refused or failed.</param>
+public sealed record TagImportResult(TagImportOutcome Tags, TagImportOutcome Verdicts, IReadOnlyList<string> Notes)
+{
+    internal static TagImportResult NotAHash(string sha256) =>
+        new(TagImportOutcome.Refused, TagImportOutcome.Refused, [$"tags: \"{sha256}\" is not a demo hash"]);
 }

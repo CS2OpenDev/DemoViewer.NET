@@ -29,10 +29,10 @@ public class RoundIndexEvaluatorTests
     private static ParsedDemo Parse() => RoundIndexTestData.Demo(lastTick: 5000);
 
     private static (DemoCacheStore Cache, RoundIndexStore Store, RoundIndexEvaluator Evaluator) Wire(
-        bool background = true, RoundFactsRows? facts = null, bool withFacts = true)
+        bool background = true, RoundFactsRows? facts = null, bool withFacts = true, string? sha = "abc")
     {
         DemoCacheStore cache = new(null);
-        cache.Upsert(ParsedRecord(Demo, sha: "abc", facts: withFacts ? facts ?? TwoRounds() : null));
+        cache.Upsert(ParsedRecord(Demo, sha: sha, facts: withFacts ? facts ?? TwoRounds() : null));
         RoundIndexStore store = new(cache.Data());
         RoundIndexPlaceSources sources = new(() => RoundIndexTokenSource.Pawn);
         RoundIndexEvaluator evaluator = new(cache.Library(), cache.RoundFacts(), store, sources, () => background,
@@ -128,11 +128,12 @@ public class RoundIndexEvaluatorTests
         {
             await Assert.That(document).IsNotNull();
             await Assert.That(document!.Demo.Sha256).IsEqualTo("abc");
-            await Assert.That(document.Demo.StableKey).IsEqualTo(DemoCacheStore.StableKey(Demo));
+            await Assert.That(document.Demo.StableKey).IsEqualTo("")
+                .Because("a hashed demo's files carry no path key, so they read the same on another machine");
             await Assert.That(document.Demo.FileName).IsEqualTo("match.dem");
             await Assert.That(document.Rounds.Count).IsEqualTo(2);
             await Assert.That(document.Fingerprint)
-                .IsEqualTo("ri1;cadence=1;token=1;rf=1;src=pawn;pos=5" + SamplerTerm);
+                .IsEqualTo("ri1;cadence=1;token=1;rf=1;src=pawn;pos=6" + SamplerTerm + RoundIndexFingerprint.CapturesTerm);
             await Assert.That(cache.RoundIndexSchema(Demo)).IsEqualTo(RoundIndexStore.Schema);
             await Assert.That(cache.RoundIndexState(Demo)).IsEqualTo(DemoDataState.Written);
             await Assert.That(cache.RoundIndexFingerprint(Demo)).IsEqualTo(document.Fingerprint);
@@ -141,6 +142,8 @@ public class RoundIndexEvaluatorTests
             await Assert.That(indexed.Count).IsEqualTo(1);
             await Assert.That(indexed[0].DemoPath).IsEqualTo(Demo);
             await Assert.That(indexed[0].DemoSha256).IsEqualTo("abc");
+            await Assert.That(indexed[0].DemoStableKey).IsEqualTo(DemoCacheStore.StableKey(Demo))
+                .Because("the event is in memory and still joins by the path key");
             await Assert.That(indexed[0].Map).IsEqualTo("de_nuke");
             await Assert.That(indexed[0].ComputedAtTicks).IsEqualTo(cache.RoundIndexComputedAtTicks(Demo));
             await Assert.That(evaluator.Wants(Demo)).IsFalse();
@@ -150,6 +153,21 @@ public class RoundIndexEvaluatorTests
         // A second pass sees a current index and writes nothing.
         evaluator.Evaluate(Demo, Parse());
         await Assert.That(written.Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task Evaluate_OnAnUnhashedDemo_StoresThePathKey_UntilTheHashExists()
+    {
+        (_, RoundIndexStore store, RoundIndexEvaluator evaluator) = Wire(sha: null);
+
+        evaluator.Evaluate(Demo, Parse());
+        RoundIndexDocument document = store.TryRead(Demo)!;
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(document.Demo.Sha256).IsNull();
+            await Assert.That(document.Demo.StableKey).IsEqualTo(DemoCacheStore.StableKey(Demo));
+        }
     }
 
     [Test]
@@ -298,9 +316,9 @@ public class RoundIndexEvaluatorTests
 
         using (Assert.Multiple())
         {
-            await Assert.That(pawnNuke).IsEqualTo("ri1;cadence=1;token=1;rf=1;src=pawn;pos=5" + SamplerTerm);
+            await Assert.That(pawnNuke).IsEqualTo("ri1;cadence=1;token=1;rf=1;src=pawn;pos=6" + SamplerTerm + RoundIndexFingerprint.CapturesTerm);
             await Assert.That(zonesNuke)
-                .IsEqualTo("ri1;cadence=1;token=1;rf=1;src=zones;zv=zv-nuke;pos=5" + SamplerTerm);
+                .IsEqualTo("ri1;cadence=1;token=1;rf=1;src=zones;zv=zv-nuke;pos=6" + SamplerTerm + RoundIndexFingerprint.CapturesTerm);
             await Assert.That(zonesDust).IsEqualTo(pawnNuke).Because("a map without zones falls back to the pawn");
             await Assert.That(sources.IsZoneFallback("de_dust2")).IsTrue();
             await Assert.That(sources.IsZoneFallback("de_nuke")).IsFalse();

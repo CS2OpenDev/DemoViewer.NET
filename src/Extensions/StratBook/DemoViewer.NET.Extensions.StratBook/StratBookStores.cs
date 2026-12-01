@@ -32,25 +32,80 @@ internal static class StratBookStores
     public const string Teams = "teams";
     public const string WatchedSituations = "watched-situations";
     public const string VetoHistory = "veto-history";
-    public const string DossierNotes = "dossier-notes";
+    public const string ScoutingReportNotes = "scouting-report-notes";
+    public const string TeamRanks = "team-ranks";
+
+    // The notes file's name before the 2026-11 rename (the feature was the Opponent Dossier).
+    public const string ScoutingReportNotesOldName = "scouting-report-notes-old-name";
     public const string StratMiningState = "strat-mining-state";
     public const string GrenadeLineups = "grenade-lineups";
 
     public static readonly StoreDescriptor[] All =
     [
         // ── Config root: user truth ─────────────────────────────────────────────
-        new(Strats, "Strats", StoreRoot.Config, ["strats"], IsUserWork: true),
-        new(Tags, "Tags", StoreRoot.Config, ["tags"], IsUserWork: true),
-        new(Palettes, "Tag palettes", StoreRoot.Config, ["palettes"], IsUserWork: true),
-        new(SuggestedTags, "Suggested Tags tuning", StoreRoot.Config, ["suggested-tags"], IsUserWork: true),
-        new(LineupClips, "Lineup clips", StoreRoot.Config, ["lineup-clips"], IsUserWork: true),
-        new(Teams, "Teams", StoreRoot.Config, [TeamIdentityService.TeamsFileName], IsUserWork: true),
+        // Library Transfer carries all of it. The extension merges an import itself wherever the files hold
+        // ids another store points at (teams, lineups, strats) or an id of their own (palettes); the tuning has
+        // neither, so the host's file-level merge is enough. Indexes and trash are rebuilt or local, so they stay
+        // behind.
+        new(Strats, "Strats", StoreRoot.Config, ["strats"], IsUserWork: true)
+        {
+            Portability = StorePortability.LibraryWide, ExtensionMerges = true,
+            PortableExcludes = [StratStore.IndexFileName, StratStore.TrashFolderName]
+        },
+        new(Tags, "Tags", StoreRoot.Config, ["tags"], IsUserWork: true)
+        {
+            Portability = StorePortability.PerDemo, ExtensionMerges = true,
+            DemoKeyedPaths =
+            [
+                "tags/" + TagStore.DemosFolderName + "/{sha256}" + TagStore.SidecarExtension,
+                "tags/" + TagStore.VerdictsFolderName + "/{sha256}" + TagStore.VerdictsExtension
+            ],
+            PortableExcludes = [TagStore.IndexFileName]
+        },
+        new(Palettes, "Tag palettes", StoreRoot.Config, ["palettes"], IsUserWork: true)
+        {
+            Portability = StorePortability.LibraryWide, ExtensionMerges = true
+        },
+        new(SuggestedTags, "Suggested Tags tuning", StoreRoot.Config, ["suggested-tags"], IsUserWork: true)
+        {
+            Portability = StorePortability.LibraryWide
+        },
+        // evicted.txt is this machine's clip cap, not the user's: carried over, it would stop the target
+        // rendering clips it has never had.
+        new(LineupClips, "Lineup clips", StoreRoot.Config, ["lineup-clips"], IsUserWork: true)
+        {
+            Portability = StorePortability.LibraryWide, ExtensionMerges = true,
+            PortableExcludes = [LineupClipService.EvictedFileName]
+        },
+        // Team overrides keyed by a demo's StableKey (a local path) stay behind: the extension's merge drops them.
+        new(Teams, "Teams", StoreRoot.Config, [TeamIdentityService.TeamsFileName], IsUserWork: true)
+        {
+            Portability = StorePortability.LibraryWide, ExtensionMerges = true
+        },
         new(WatchedSituations, "Watched Situations", StoreRoot.Config, [WatchedSituationsService.FileName],
-            IsUserWork: true),
-        new(VetoHistory, "Veto history", StoreRoot.Config, [VetoHistoryStore.FileName], IsUserWork: true),
-        new(DossierNotes, "Dossier notes", StoreRoot.Config, [DossierNotesStore.FileName], IsUserWork: true),
+            IsUserWork: true)
+        {
+            Portability = StorePortability.LibraryWide, ExtensionMerges = true
+        },
+        new(VetoHistory, "Veto history", StoreRoot.Config, [VetoHistoryStore.FileName], IsUserWork: true)
+        {
+            Portability = StorePortability.LibraryWide, ExtensionMerges = true
+        },
+        new(ScoutingReportNotes, "Scouting report notes", StoreRoot.Config, [ScoutingReportNotesStore.FileName],
+            IsUserWork: true)
+        {
+            Portability = StorePortability.LibraryWide, ExtensionMerges = true
+        },
+        new(TeamRanks, "Team ranks", StoreRoot.Config, [TeamRanksStore.FileName], IsUserWork: true)
+        {
+            Portability = StorePortability.LibraryWide, ExtensionMerges = true
+        },
 
         // ── Config root: the old layout, read once to copy into the extension's own folder ──
+        // Everything from here down keeps the default portability, None: read once, derived, or keyed by a
+        // local path, so a transfer leaves it behind.
+        new(ScoutingReportNotesOldName, "Scouting report notes (old layout)", StoreRoot.Config,
+            [ScoutingReportNotesStore.LegacyFileName], IsUserWork: true),
         new(StratMiningState, "Strat Mining dismissed and promoted (old layout)", StoreRoot.Config,
             [StratMiningFiles.StatePath],
             IsUserWork: true),
@@ -77,6 +132,17 @@ internal static class StratBookStores
     ];
 
     /// <summary>
+    ///     The files of the extension's own folders that Library Transfer carries: the lineups strats and clips
+    ///     point at, and Strat Mining's dismissed and promoted patterns. The rest of the own folders is derived and
+    ///     keyed by local paths (the team index, the mining detections and signatures), so the target rebuilds it.
+    /// </summary>
+    public static readonly PortableOwnPath[] PortableOwnPaths =
+    [
+        new(StoreRoot.Config, StratMiningFiles.StatePath),
+        new(StoreRoot.Cache, GrenadeLineupStore.FileName)
+    ];
+
+    /// <summary>
     ///     After "delete extension data": the stores that stay loaded while the pack is off re-read what is
     ///     left, so switching back on in the same session shows nothing that was deleted and the next edit
     ///     does not save it back.
@@ -87,8 +153,9 @@ internal static class StratBookStores
         sp.GetService<StratStore>()?.RebuildIndexFromDisk();
         sp.GetService<TagStore>()?.RebuildIndexFromDisk();
         sp.GetService<TagPaletteStore>()?.Reload();
-        sp.GetService<DossierNotesStore>()?.Reload();
+        sp.GetService<ScoutingReportNotesStore>()?.Reload();
         sp.GetService<VetoHistoryStore>()?.Reload();
+        sp.GetService<TeamRanksStore>()?.Reload();
         sp.GetService<WatchedSituationsService>()?.Reload();
         sp.GetService<StratMiningService>()?.ResetState();
         sp.GetService<ProfileStore>()?.Reload();
