@@ -99,7 +99,7 @@ public sealed class MarkerLayer : ISceneLayer
     public bool Advance(in SceneTime time, Scene2DFrame frame)
     {
         ArgumentNullException.ThrowIfNull(frame);
-        return Smoother.Advance(frame.Markers, time.DeltaSeconds, time.IsDiscontinuity);
+        return Smoother.AdvanceAt(frame.Markers, time.DeltaSeconds, time.IsDiscontinuity, time.Tick);
     }
 
     /// <inheritdoc />

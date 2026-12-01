@@ -138,6 +138,7 @@ public sealed class Scene2DHost : Control, IPlayback2DSurface, ILevelSurface, IA
 
         _panes = new PaneSet(_stackedLayout);
         _smoother.LevelCrossings = _crossings;
+        _smoother.Mode = MarkerSmoothing.Interpolate;
 
         _levelSelection = new LevelSelection(_levels.Space);
         _levelSelection.ActiveLevelChanged += OnActiveLevelChanged;
