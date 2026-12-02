@@ -113,7 +113,7 @@ public class MatchRoundsTests
         }
         finally
         {
-            Directory.Delete(root, true);
+            DeleteRoot(root);
         }
     }
 
@@ -155,7 +155,26 @@ public class MatchRoundsTests
         }
         finally
         {
-            Directory.Delete(root, true);
+            DeleteRoot(root);
+        }
+    }
+
+    // The record pass saves the index just after the row it refreshed goes live, so the cleanup can meet the
+    // store's temp file on Windows; give that write a moment to finish.
+    private static void DeleteRoot(string root)
+    {
+        DateTime deadline = DateTime.UtcNow.AddSeconds(5);
+        while (true)
+        {
+            try
+            {
+                Directory.Delete(root, true);
+                return;
+            }
+            catch (IOException) when (DateTime.UtcNow < deadline)
+            {
+                Thread.Sleep(25);
+            }
         }
     }
 
