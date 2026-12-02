@@ -58,6 +58,44 @@ public class MarkerInterpolationTests
     }
 
     [Test]
+    public async Task SlowSamples_AreNotMistakenForAPause()
+    {
+        // Samples ~100 ms apart. The old fixed 0.1 s stall threshold read gaps like these as a pause,
+        // steered the clock up to the newest sample, then dropped it back a delay when the next one came,
+        // so the dot pulsed (CV 0.27 at this rate). The app's slowest speed, 0.25x, samples every ~62 ms
+        // and reaches 0.1 s whenever a timer fire runs ~40 ms late.
+        double spread = SpeedSpread(MarkerSmoothing.Interpolate, out double lagTicks, 0.15);
+        Console.WriteLine($"speed CV at 0.15x: {spread:F3} (lag {lagTicks:F1} ticks)");
+
+        await Assert.That(spread).IsLessThan(0.15);
+        await Assert.That(lagTicks).IsGreaterThan(1.5); // still trailing by its delay, not sat on the newest
+    }
+
+    [Test]
+    public async Task APausedDot_LandsExactlyOnItsSample_AndStopsRedrawing()
+    {
+        // Samples that straddle zero: interpolating between them with a factor of 1 does not round back to
+        // the newest one, so a clock that only ever approached it left the dot a hair short, forever.
+        float[] xs = [-40.7f, -20.3f, -0.3f, 0.9f];
+        MarkerSmoother s = new() { Mode = MarkerSmoothing.Interpolate };
+        for (int tick = 0; tick < xs.Length; tick++)
+        {
+            s.AdvanceAt([Marker(0, xs[tick], 0f)], RenderDt, false, tick);
+            s.AdvanceAt([Marker(0, xs[tick], 0f)], RenderDt, false, tick);
+        }
+
+        bool moving = true;
+        int frames = 0;
+        for (; frames < 288 && moving; frames++)
+        {
+            moving = s.AdvanceAt([Marker(0, xs[^1], 0f)], RenderDt, false, xs.Length - 1);
+        }
+
+        await Assert.That(moving).IsFalse();
+        await Assert.That(s.Position(0)!.Value.X).IsEqualTo(xs[^1]);
+    }
+
+    [Test]
     public async Task AStillPlayer_StaysPut_WhileAnotherMoves()
     {
         MarkerSmoother s = new() { Mode = MarkerSmoothing.Interpolate };
@@ -130,7 +168,7 @@ public class MarkerInterpolationTests
 
     // Coefficient of variation of the drawn per-render speed, and the mean lag behind the newest tick
     // the render has seen, over three seconds of steady walking after a one-second warm-up.
-    private static double SpeedSpread(MarkerSmoothing mode, out double lagTicks)
+    private static double SpeedSpread(MarkerSmoothing mode, out double lagTicks, double speed = 1.0)
     {
         MarkerSmoother s = new() { Mode = mode };
         List<double> speeds = [];
@@ -144,7 +182,7 @@ public class MarkerInterpolationTests
             t += RenderDt;
             while (nextFire <= t)
             {
-                deliveredTick = (int)Math.Floor(nextFire * TickRate); // the fire catches up to the clock
+                deliveredTick = (int)Math.Floor(nextFire * TickRate * speed); // the fire catches up to the clock
                 nextFire += fire++ % 7 == 6 ? 0.03125 : 0.015625;
             }
 

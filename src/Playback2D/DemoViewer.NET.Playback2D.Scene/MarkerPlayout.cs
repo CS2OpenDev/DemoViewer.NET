@@ -38,9 +38,21 @@ internal sealed class MarkerPlayout
     // An error this many delays wide is a jump, not drift: re-sync instead of steering.
     private const double ResyncDelays = 4.0;
 
-    // No new sample for this long means playback stopped: the clock settles onto the newest sample so a
-    // paused dot sits on its true position, not a delay behind it.
-    private const double StalledSeconds = 0.1;
+    // No new sample for this many measured sample intervals means playback stopped: the clock settles
+    // onto the newest sample so a paused dot sits on its true position, not a delay behind it. Scaled by
+    // the interval so that the normal gaps of a slow feed, plus a late timer fire, are not read as a pause.
+    private const double StalledIntervals = 3.0;
+
+    // Bounds on that threshold: the floor keeps 1x from stalling on a single late fire, the ceiling keeps a
+    // pause at a very slow speed from waiting long to settle.
+    private const double MinStalledSeconds = 0.1;
+
+    private const double MaxStalledSeconds = 0.5;
+
+    // Within this many ticks of its target the clock lands on it exactly. Steering only ever removes a
+    // share of the error, so without this a paused clock creeps toward the newest sample forever and the
+    // dot it places can stay a rounding error short of it, keeping the scene redrawing.
+    private const double SettleTicks = 1e-3;
 
     // Weight of the newest measurement in the running rate and ticks-per-sample estimates.
     private const double Averaging = 0.1;
@@ -193,7 +205,9 @@ internal sealed class MarkerPlayout
 
     private void Measure(int tick)
     {
-        if (_newestTick != int.MinValue && _sinceSample > 0 && _sinceSample < StalledSeconds)
+        // Measured up to the ceiling, not the current threshold, so a drop to a slow speed still gets
+        // measured and the threshold can follow it.
+        if (_newestTick != int.MinValue && _sinceSample > 0 && _sinceSample < MaxStalledSeconds)
         {
             int ticks = tick - _newestTick;
             double rate = ticks / _sinceSample;
@@ -208,7 +222,7 @@ internal sealed class MarkerPlayout
     private void AdvanceClock(double dt)
     {
         double delay = Math.Max(MinDelayTicks, DelayIntervals * _ticksPerSample);
-        bool stalled = _sinceSample >= StalledSeconds || _rate <= 0;
+        bool stalled = _sinceSample >= StalledAfter() || _rate <= 0;
         double target = stalled ? _newestTick : _newestTick - delay;
 
         if (!_clockValid)
@@ -233,8 +247,17 @@ internal sealed class MarkerPlayout
             _clock += error * Math.Min(1.0, (stalled ? SteerPerSecond * 4 : SteerPerSecond) * dt);
         }
 
+        if (Math.Abs(target - _clock) < SettleTicks)
+        {
+            _clock = target;
+        }
+
         _clock = Math.Min(_clock, _newestTick); // never extrapolate past the newest sample
     }
+
+    private double StalledAfter() => _rate > 0
+        ? Math.Clamp(StalledIntervals * _ticksPerSample / _rate, MinStalledSeconds, MaxStalledSeconds)
+        : MinStalledSeconds;
 
     private sealed class Track
     {
@@ -296,6 +319,14 @@ internal sealed class MarkerPlayout
         // The sampled path at a fractional tick: held at the ends, linear between samples.
         public (float X, float Y) At(double clock)
         {
+            // At or past the newest sample, exactly that sample: interpolating with a factor of 1 does
+            // not always round back to it, and IsBehind compares exactly.
+            int n = Index(Count - 1);
+            if (clock >= _ticks[n])
+            {
+                return (_xs[n], _ys[n]);
+            }
+
             int first = Index(0);
             if (clock <= _ticks[first])
             {
@@ -313,7 +344,6 @@ internal sealed class MarkerPlayout
                 }
             }
 
-            int n = Index(Count - 1);
             return (_xs[n], _ys[n]);
         }
 
