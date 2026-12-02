@@ -1,1 +1,4 @@
 #nullable enable
+DemoViewer.NET.Extensions.Sdk.IRoundFacts.MatchRound(string! demoPath, int round) -> int?
+DemoViewer.NET.Extensions.Sdk.RoundNumbers
+static DemoViewer.NET.Extensions.Sdk.RoundNumbers.ShownRound(this DemoViewer.NET.Extensions.Sdk.IRoundFacts? facts, string! demoPath, int round) -> int

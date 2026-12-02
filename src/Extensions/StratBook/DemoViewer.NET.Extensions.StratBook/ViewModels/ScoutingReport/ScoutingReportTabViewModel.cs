@@ -220,7 +220,7 @@ public sealed partial class ScoutingReportTabViewModel : ExtensionViewModel, IWo
         _now = now ?? (() => DateTime.Now);
         VrsRank = new RankFieldViewModel(_ranks, RankSystem.Vrs, _now);
         HltvRank = new RankFieldViewModel(_ranks, RankSystem.Hltv, _now);
-        _opener = new ScoutingReviewOpener(review, selectTab);
+        _opener = new ScoutingReviewOpener(review, selectTab, roundFacts);
         _openPlayerOverview = openPlayerOverview;
         _requestDemos = requestDemos;
         _notes = notes ?? new ScoutingReportNotesStore(null);

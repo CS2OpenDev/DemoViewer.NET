@@ -668,6 +668,8 @@ public sealed class DemoCacheRecord : IJsonOnDeserialized
             : AnalysisRoundCount,
         CtScore = CtScore,
         TScore = TScore,
+        MatchRounds = Facts.RoundFactsRecords.MatchRoundsOf(RoundFacts)
+                      ?? (Facts.RoundFactsRecords.RoundFactsStamp(this) is null ? null : []),
         CtClan = CtClan,
         TClan = TClan,
         HeaderSchema = Header.Schema,
@@ -797,6 +799,15 @@ public sealed class DemoCacheIndexEntry : IJsonOnDeserialized
 
     public int? CtScore { get; init; }
     public int? TScore { get; init; }
+
+    /// <summary>
+    ///     The scoreboard round of each round number: entry <c>n - 1</c> for round <c>n</c>, 0 for a round that is
+    ///     no match round (warmup, a knife round, one the match restarted over). Null until the demo has Round
+    ///     Facts. Mirrored from them so a round label needs no sidecar; see <see cref="Facts.RoundFactsRecords.MatchRoundsOf" />.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int[]? MatchRounds { get; init; }
+
     public string? CtClan { get; init; }
     public string? TClan { get; init; }
 

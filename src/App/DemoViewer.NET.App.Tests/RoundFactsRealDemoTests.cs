@@ -6,6 +6,7 @@ using DemoViewer.NET.Modules.Library;
 using DemoViewer.NET.Services.DemoCache;
 using DemoViewer.NET.Services.Facts;
 using DemoViewer.NET.TestSupport;
+using TUnit.Assertions.Enums;
 
 #endregion
 
@@ -36,6 +37,33 @@ public class RoundFactsRealDemoTests
         evaluator.Evaluate(path, parsed);
         return store.RoundFactsOf(path)
             ?? throw new InvalidOperationException("the evaluator wrote no rows");
+    }
+
+    /// <summary>
+    ///     The index row's match rounds count the scoreboard from 1 without a gap, whatever opened the demo: a
+    ///     pro or FACEIT demo's warmup and knife round are rounds with no match round, and the scoreboard's round 1
+    ///     is the first round that has one.
+    /// </summary>
+    [Test]
+    public async Task TheIndexRow_NamesEveryMatchRound_InOrder_FromOne()
+    {
+        string path = DemoTestHelper.RequireDemo();
+        ParsedDemo parsed = Parse();
+        DemoCacheStore store = new(null);
+        RoundFactsEvaluator evaluator = new(store, new EngineRoundFactsRowSource(),
+            new RulesRoundFactsRulesetIdentity());
+        evaluator.Evaluate(path, parsed);
+        int[]? map = store.TryGetIndex(path)?.MatchRounds;
+        Console.WriteLine($"match rounds: {(map is null ? "none" : string.Join(',', map))}");
+
+        await Assert.That(map).IsNotNull();
+        int[] matchRounds = [.. map!.Where(m => m > 0)];
+        using (Assert.Multiple())
+        {
+            await Assert.That(matchRounds).IsNotEmpty();
+            await Assert.That(matchRounds).IsEquivalentTo(Enumerable.Range(1, matchRounds.Length),
+                CollectionOrdering.Matching);
+        }
     }
 
     [Test]

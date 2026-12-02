@@ -328,6 +328,13 @@ public sealed class StratOrigin
     /// <summary><c>ClipRound.Number</c>.</summary>
     public int Round { get; set; }
 
+    /// <summary>
+    ///     The scoreboard round when the strat was made, or null: <see cref="Round" /> counts warmup and knife
+    ///     rounds too. What a label shows; <see cref="Round" /> stays the key.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? MatchRound { get; set; }
+
     public string? FileName { get; set; }
 
     [JsonExtensionData]

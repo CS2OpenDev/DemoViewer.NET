@@ -96,6 +96,7 @@ public sealed partial class ResultCardViewModel : ObservableObject
         _owner = owner;
         Hit = hit;
         MatchLabel = MatchLabelFor(hit, entry);
+        RoundLabel = $"Round {owner.RoundFacts.ShownRound(hit.DemoPath, hit.RoundNumber)}";
     }
 
     /// <summary>The hit this card shows.</summary>
@@ -104,8 +105,8 @@ public sealed partial class ResultCardViewModel : ObservableObject
     /// <summary>"Clan vs Clan" when the record names both, else the demo's file name.</summary>
     public string MatchLabel { get; }
 
-    /// <summary>"Round 7".</summary>
-    public string RoundLabel => $"Round {Hit.RoundNumber}";
+    /// <summary>"Round 7", by the scoreboard's count when the demo's Round Facts have it.</summary>
+    public string RoundLabel { get; }
 
     /// <summary>The map, for the tile's caption.</summary>
     public string Map => Hit.Map;

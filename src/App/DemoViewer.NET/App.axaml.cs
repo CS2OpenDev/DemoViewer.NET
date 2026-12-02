@@ -1558,9 +1558,10 @@ public class App : Application
             }
 
             MatchMetaPass matchMeta = new(cache);
+            MatchRoundsPass matchRounds = new();
             runner = new RecordPassRunner(() =>
             {
-                List<IRecordPass> passes = [matchMeta];
+                List<IRecordPass> passes = [matchMeta, matchRounds];
                 foreach ((IExtension pack, Func<IRecordPass> factory) in contributed.Value)
                 {
                     if (!(features?.IsEnabled(pack.FeatureId) ?? true))

@@ -112,6 +112,11 @@ public sealed class RoundFactsSource : IRoundFactsSource
     }
 
     /// <inheritdoc />
+    /// <remarks>Read from the index row's <see cref="DemoCacheIndexEntry.MatchRounds" />, which the store keeps in memory.</remarks>
+    public int? MatchRound(string demoPath, int round) =>
+        RoundFactsRecords.MatchRoundIn(_demoCache.TryGetIndex(demoPath)?.MatchRounds, round);
+
+    /// <inheritdoc />
     public IReadOnlyList<FactLabel> FactsFor(string demoPath, int round, int? atTick = null)
     {
         RoundFacts? facts = TryGet(demoPath)?.Rounds.FirstOrDefault(r => r.Number == round);

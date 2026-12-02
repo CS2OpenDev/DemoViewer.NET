@@ -24,6 +24,10 @@ namespace DemoViewer.NET.Extensions.StratBook.ViewModels.StratBook;
 /// <param name="OwnerLabel">The book, as the review shows it.</param>
 /// <param name="Epoch">The book-default key: our side's roster id for a team, <c>me</c> for the user's book, null for none.</param>
 /// <param name="LevelMinZFor">A world Z's level key, from the tab's levels.</param>
+/// <param name="MatchRound">
+///     The round's scoreboard round from <see cref="IRoundFacts.MatchRound" />: 0 for warmup or a knife round,
+///     null without Round Facts.
+/// </param>
 public sealed record StratCaptureRequest(
     string Map,
     int Round,
@@ -34,7 +38,12 @@ public sealed record StratCaptureRequest(
     StratOwner Owner,
     string OwnerLabel,
     string? Epoch,
-    Func<double, double> LevelMinZFor);
+    Func<double, double> LevelMinZFor,
+    int? MatchRound = null)
+{
+    /// <summary>The round as the scoreboard counts it; <see cref="Round" /> when it has no match round.</summary>
+    public int ShownRound => MatchRound is > 0 and var match ? match : Round;
+}
 
 /// <summary>
 ///     Create Strat From Round's review: walks the round off the UI thread, then shows the
@@ -91,7 +100,7 @@ public sealed partial class CreateStratDialogViewModel : ExtensionViewModel, IDi
         _post = post ?? (action => action());
         _utcNow = utcNow ?? (() => DateTime.UtcNow);
         _name = DefaultName(request);
-        _statusLine = string.Create(CultureInfo.InvariantCulture, $"reading round {request.Round}…");
+        _statusLine = string.Create(CultureInfo.InvariantCulture, $"reading round {request.ShownRound}…");
 
         // Off the UI thread: the walk is O(frames before the round) and a late round takes seconds.
         CancellationToken ct = _cancel.Token;
@@ -105,7 +114,7 @@ public sealed partial class CreateStratDialogViewModel : ExtensionViewModel, IDi
     }
 
     /// <summary>The pane's title.</summary>
-    public string Title => string.Create(CultureInfo.InvariantCulture, $"Create strat from round {_request.Round}");
+    public string Title => string.Create(CultureInfo.InvariantCulture, $"Create strat from round {_request.ShownRound}");
 
     /// <summary>Where the strat goes.</summary>
     public string BookLine => "Book: " + _request.OwnerLabel;
@@ -207,13 +216,14 @@ public sealed partial class CreateStratDialogViewModel : ExtensionViewModel, IDi
 
         StratOrigin origin = new()
         {
-            DemoSha256 = _request.DemoSha256 ?? "", Round = _request.Round, FileName = _request.FileName
+            DemoSha256 = _request.DemoSha256 ?? "", Round = _request.Round,
+            MatchRound = _request.MatchRound is > 0 ? _request.MatchRound : null, FileName = _request.FileName
         };
         StratDocument document = StratFromRound.Document(capture, options, _request.Owner, _request.Map, Name.Trim(),
             origin,
             _request.Facts, _utcNow());
         StratSaveResult saved = _store.Save(document, [],
-            string.Create(CultureInfo.InvariantCulture, $"created from round {_request.Round}"));
+            string.Create(CultureInfo.InvariantCulture, $"created from round {_request.ShownRound}"));
         if (!saved.Saved)
         {
             StatusLine = "strat could not be saved: " + saved.Reason;
@@ -436,7 +446,7 @@ public sealed partial class CreateStratDialogViewModel : ExtensionViewModel, IDi
             : DisplayText.Sanitize(pawn.Name);
 
     private static string DefaultName(StratCaptureRequest request) =>
-        string.Create(CultureInfo.InvariantCulture, $"Round {request.Round}")
+        string.Create(CultureInfo.InvariantCulture, $"Round {request.ShownRound}")
         + (string.IsNullOrEmpty(request.FileName) ? "" : " of " + Path.GetFileNameWithoutExtension(request.FileName));
 
     // Reports land on the UI thread through the post, and only while the walk is still the pane's.
@@ -457,7 +467,7 @@ public sealed partial class CreateStratDialogViewModel : ExtensionViewModel, IDi
                 if (owner.Capture is null && !owner._cancel.IsCancellationRequested)
                 {
                     owner.StatusLine = string.Create(CultureInfo.InvariantCulture,
-                        $"reading round {owner._request.Round}… {percent}%");
+                        $"reading round {owner._request.ShownRound}… {percent}%");
                 }
             });
         }

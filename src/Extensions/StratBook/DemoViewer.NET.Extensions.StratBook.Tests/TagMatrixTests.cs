@@ -275,6 +275,27 @@ public class TagMatrixTests
     }
 
     [Test]
+    public async Task TheRoundField_ReadsTheScoreboardsCount_OnDemosThatOpenWithAKnifeRound()
+    {
+        await HeadlessSession.RunOnUi(async () =>
+        {
+            using Corpus corpus = await Corpus.Create();
+            corpus.Facts.Match = round => round > 1 ? round - 1 : 0; // round 1 was the knife round
+            await corpus.PickMockScope();
+            TagMatrixTabViewModel matrix = corpus.Matrix;
+
+            // The first match rounds 1-n whose tag count differs from the demo's rounds 1-n, so the check bites.
+            int Count(int from, int to) => corpus.Mocked.Count(m => m.Round >= from && m.Round <= to);
+            int n = Enumerable.Range(1, 23).First(k => Count(2, k + 1) != Count(1, k));
+
+            await corpus.Pick(() => matrix.RoundsText = $"1-{n}");
+
+            await Assert.That(matrix.Table!.Total).IsEqualTo(Count(2, n + 1))
+                .Because("match rounds 1-n are the demo's rounds 2 to n + 1, and the knife round matches none");
+        });
+    }
+
+    [Test]
     public async Task WithNoTeam_TheScopeIsEveryTaggedDemo_AndTheSideFieldIsIgnored()
     {
         await HeadlessSession.RunOnUi(async () =>
@@ -387,7 +408,7 @@ public class TagMatrixTests
                     SelectedTabs.Add(tab);
                     return true;
                 },
-                debounce: TimeSpan.Zero, isBrowser: false, run: _inline);
+                debounce: TimeSpan.Zero, isBrowser: false, run: _inline, roundFacts: _facts);
         }
 
         private DemoCacheStore Cache { get; }
@@ -400,6 +421,9 @@ public class TagMatrixTests
 
         /// <summary>The mock's instances as placed: the expected values for the slice tests.</summary>
         public List<(string Code, string Route, int Round, string Buy)> Mocked { get; } = [];
+
+        /// <summary>The Round Facts the matrix reads; set <see cref="FakeFacts.Match" /> to give rounds a scoreboard number.</summary>
+        public FakeFacts Facts => _facts;
 
         public static async Task<Corpus> Create()
         {
@@ -557,6 +581,11 @@ public class TagMatrixTests
     private sealed class FakeFacts : IRoundFactsSource
     {
         public Dictionary<string, RoundFactsRows> Rows { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>A round's scoreboard number; null (the default) gives none, so rounds show as numbered.</summary>
+        public Func<int, int?> Match { get; set; } = _ => null;
+
+        public int? MatchRound(string demoPath, int round) => Match(round);
 
         public int Schema => RoundFactsRecords.Schema;
 

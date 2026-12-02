@@ -459,7 +459,8 @@ public sealed class StratBookPack : IExtension
                 tabId => Host(sp).Shell.SelectTab(tabId),
                 Host(sp).Post,
                 run: work => Job(sp, "Tags: matrix", work,
-                    new JobOptions(Key: "section:tag-matrix", Preemptible: true)));
+                    new JobOptions(Key: "section:tag-matrix", Preemptible: true)),
+                roundFacts: RoundFactsOf(sp));
         });
 
         // Suggested Tags: the detectors as an evaluator one place after the Round Index, reading the index
@@ -1087,7 +1088,8 @@ public sealed class StratBookPack : IExtension
                     Preemptible: true)),
             post: Host(sp).Post,
             lockedMap: lockedMap,
-            clips: sp.GetRequiredService<LineupClipService>());
+            clips: sp.GetRequiredService<LineupClipService>(),
+            roundFacts: RoundFactsOf(sp));
     }
 
     // Undoes an event subscription when disposed.

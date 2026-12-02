@@ -19,7 +19,9 @@ public static class TagClips
     /// <param name="instance">The located instance.</param>
     /// <param name="pathForSha256">Hash to path, the cache's <c>TryGetByContentId</c>.</param>
     /// <param name="tickRate">The demo's tick rate when the caller knows it, else 0.</param>
-    public static ReviewClip? FromTag(TagInstanceRef instance, Func<string, string?> pathForSha256, int tickRate = 0)
+    /// <param name="roundFacts">Names the round by its scoreboard number; null names it by its round number.</param>
+    public static ReviewClip? FromTag(TagInstanceRef instance, Func<string, string?> pathForSha256, int tickRate = 0,
+        IRoundFacts? roundFacts = null)
     {
         ArgumentNullException.ThrowIfNull(instance);
         ArgumentNullException.ThrowIfNull(pathForSha256);
@@ -29,7 +31,7 @@ public static class TagClips
         }
 
         string note = instance.Round is { } round
-            ? string.Create(CultureInfo.InvariantCulture, $"{instance.Code} · round {round}")
+            ? string.Create(CultureInfo.InvariantCulture, $"{instance.Code} · round {roundFacts.ShownRound(path, round)}")
             : instance.Code;
         return ReviewClip.Clip(path, instance.FromTick, instance.ToTick, note, ReviewSources.Tag, tickRate,
             instance.Sha256);

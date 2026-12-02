@@ -125,7 +125,10 @@ public sealed class CreateStratPlaybackContribution(
         }
 
         StratCaptureRequest request =
-            BuildRequest(host, context, round, facts, demo.MapName, Levels(surface));
+            BuildRequest(host, context, round, facts, demo.MapName, Levels(surface)) with
+            {
+                MatchRound = path is null ? null : roundFacts?.MatchRound(path, round.Number)
+            };
         OpenWith(request,
             (progress, ct) => RoundCaptureWalker.Walk(demo, round.Number, round.StartTickFrameClock, windowEnd,
                 facts?.EndTick,

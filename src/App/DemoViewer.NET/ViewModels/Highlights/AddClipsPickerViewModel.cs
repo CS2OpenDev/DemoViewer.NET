@@ -8,6 +8,7 @@ using CS2DemoKit.Analysis.Abstractions;
 using CS2DemoKit.Analysis.Clips;
 using DemoViewer.NET.Modules.Library;
 using DemoViewer.NET.Services.DemoCache;
+using DemoViewer.NET.Services.Facts;
 using DemoViewer.NET.ViewModels.Library;
 using DemoViewer.NET.ViewModels.PlayerOverview;
 
@@ -120,10 +121,12 @@ public sealed partial class AddClipsPickerViewModel : ObservableObject
             }
 
             DemosWithHighlights++;
+            int[]? matchRounds = RoundFactsRecords.MatchRoundsOf(record.RoundFacts);
             foreach (CachedHighlightEvent highlight in record.Highlights)
             {
                 built.Add(new AddClipsRowViewModel(record, highlight,
-                    leadInSeconds, leadOutSeconds, dontCrossRoundStart, OnRowStageRequested, playerOverviewOpener));
+                    leadInSeconds, leadOutSeconds, dontCrossRoundStart, OnRowStageRequested, playerOverviewOpener,
+                    matchRounds));
             }
         }
 
@@ -578,6 +581,7 @@ public sealed partial class AddClipsRowViewModel : ObservableObject
     /// <param name="dontCrossRoundStart">Whether the estimate floors the lead-in at the round start.</param>
     /// <param name="stageRequested">Raised by the row's <c>[ + ]</c> / <c>[ ✓ ]</c> button.</param>
     /// <param name="playerOverviewOpener">Opens the row's player in the Player Overview tab; null hides the entry.</param>
+    /// <param name="matchRounds">The demo's match rounds, built once by the caller; null builds them from the record.</param>
     public AddClipsRowViewModel(
         DemoCacheRecord record,
         CachedHighlightEvent highlight,
@@ -585,7 +589,8 @@ public sealed partial class AddClipsRowViewModel : ObservableObject
         double leadOutSeconds,
         bool dontCrossRoundStart,
         Action<AddClipsRowViewModel> stageRequested,
-        Action<ulong, string?>? playerOverviewOpener = null)
+        Action<ulong, string?>? playerOverviewOpener = null,
+        int[]? matchRounds = null)
     {
         ArgumentNullException.ThrowIfNull(record);
         ArgumentNullException.ThrowIfNull(highlight);
@@ -606,7 +611,9 @@ public sealed partial class AddClipsRowViewModel : ObservableObject
         Title = string.IsNullOrEmpty(highlight.RenderedTitle)
             ? highlight.HighlightId.Replace('_', ' ')
             : highlight.RenderedTitle;
-        RoundDisplay = highlight.RoundNumber > 0 ? $"r{highlight.RoundNumber}" : "";
+        RoundDisplay = highlight.RoundNumber > 0
+            ? $"r{(matchRounds ?? RoundFactsRecords.MatchRoundsOf(record.RoundFacts)).ShownRound(highlight.RoundNumber)}"
+            : "";
 
         // The SAME window maths the config pane uses, with the pane's CURRENT padding snapshotted at open,
         // so the "~20s" a user reads here is the duration they get, not a nominal lead-in + lead-out sum

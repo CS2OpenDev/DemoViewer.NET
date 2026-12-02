@@ -39,6 +39,61 @@ public static class RoundFactsRecords
         record.SetStamp(new PackStamp(FacetId, rows.Schema, fingerprint) { ComputedAtTicks = DateTime.UtcNow.Ticks });
     }
 
+    /// <summary>
+    ///     The scoreboard round of each round number, for <see cref="DemoCacheIndexEntry.MatchRounds" />: entry
+    ///     <c>n - 1</c> holds round <c>n</c>'s match round, 0 when it has none. Rounds without rows (warmup, a knife
+    ///     round) are 0. When two rounds claim one match round, the match restarted over the earlier: the later one
+    ///     keeps it. Empty when a row has no match round to read, so no round is told apart from the rest. Null when
+    ///     there are no rows.
+    /// </summary>
+    /// <param name="rows">The demo's rows, or null.</param>
+    public static int[]? MatchRoundsOf(RoundFactsRows? rows)
+    {
+        if (rows is null)
+        {
+            return null;
+        }
+
+        if (rows.Rounds.Any(r => r.Number >= 1 && r.MatchRoundNumber is null))
+        {
+            return [];
+        }
+
+        int last = rows.Rounds.Count == 0 ? 0 : rows.Rounds.Max(r => r.Number);
+        int[] map = new int[Math.Max(0, last)];
+        HashSet<int> taken = [];
+        foreach (RoundFacts round in rows.Rounds.OrderByDescending(r => r.Number))
+        {
+            if (round.Number >= 1 && round.MatchRoundNumber is { } match and > 0 && taken.Add(match))
+            {
+                map[round.Number - 1] = match;
+            }
+        }
+
+        return map;
+    }
+
+    /// <summary>
+    ///     The number to show for a round: its scoreboard round from a <see cref="MatchRoundsOf" /> map, else the
+    ///     round number itself.
+    /// </summary>
+    /// <param name="matchRounds">The demo's map, or null without Round Facts.</param>
+    /// <param name="round">The round number.</param>
+    public static int ShownRound(this int[]? matchRounds, int round) =>
+        MatchRoundIn(matchRounds, round) is > 0 and var match ? match : round;
+
+    /// <summary>
+    ///     A round's scoreboard round from a <see cref="MatchRoundsOf" /> map: 0 when the map says it is no match
+    ///     round, null without a map, for a round below 1 or for one past the map's end, which it says nothing about.
+    /// </summary>
+    /// <param name="matchRounds">The demo's map, or null without Round Facts.</param>
+    /// <param name="round">The round number.</param>
+    public static int? MatchRoundIn(int[]? matchRounds, int round) => matchRounds is not { } map || round < 1
+        ? null
+        : round <= map.Length
+            ? map[round - 1]
+            : null;
+
     /// <summary>The round facts stamp, or null when none were written.</summary>
     /// <param name="entry">The index row.</param>
     public static PackStamp? RoundFactsStamp(this DemoCacheIndexEntry entry) => entry.Stamp(FacetId);

@@ -28,6 +28,9 @@ public sealed class SuggestedInboxService : IDisposable
     private readonly IExtensionJobs? _jobs;
     private readonly Func<Action, Task> _run;
     private readonly SuggestedTagsService _suggestions;
+
+    /// <summary>The Round Facts the suggestions read, which also name their rounds by the scoreboard's count.</summary>
+    internal IRoundFacts RoundFacts => _suggestions.RoundFacts;
     private Dictionary<string, IReadOnlyList<SuggestedInboxItem>> _byDemo = new(StringComparer.OrdinalIgnoreCase);
 
     // Demos whose suggestions changed while a library read ran, which may have read them before the change.

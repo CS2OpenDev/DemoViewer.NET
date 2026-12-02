@@ -17,6 +17,9 @@ public sealed class SuggestedInboxRow(SuggestedInboxItem item)
 {
     public SuggestedInboxItem Item { get; } = item;
 
+    /// <summary>The round as the scoreboard counts it; 0 shows the proposal's round number.</summary>
+    public int ShownRound { get; init; }
+
     private TagProposal Proposal => Item.Entry.Proposal;
 
     /// <summary><c>code@site</c>.</summary>
@@ -26,7 +29,7 @@ public sealed class SuggestedInboxRow(SuggestedInboxItem item)
     public string WhereText => string.Join(" · ",
         new[]
         {
-            Item.Map ?? "no map", Item.FileName, string.Create(CultureInfo.InvariantCulture, $"r{Proposal.Round}"),
+            Item.Map ?? "no map", Item.FileName, string.Create(CultureInfo.InvariantCulture, $"r{(ShownRound > 0 ? ShownRound : Proposal.Round)}"),
             ProposalIds.SideName(Proposal.Side)
         });
 
@@ -213,7 +216,10 @@ public sealed partial class SuggestedInboxViewModel : ObservableObject, IWorkspa
             pending += isNew ? 1 : 0;
             if (GeneratedInbox.Shows(item.Entry.State, ShowSettled))
             {
-                shown.Add(new SuggestedInboxRow(item));
+                shown.Add(new SuggestedInboxRow(item)
+                {
+                    ShownRound = _inbox.RoundFacts.ShownRound(item.DemoPath, item.Entry.Proposal.Round)
+                });
             }
         }
 
