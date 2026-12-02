@@ -2,6 +2,7 @@
 
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using DemoViewer.NET.Configuration;
 using DemoViewer.NET.Extensions;
@@ -329,7 +330,9 @@ public class Playback2DExportStatusSurfaceTests
         await HeadlessSession.RunOnUi(async () =>
         {
             using HeavyJobGate gate = new();
-            using DemoProcessingQueue queue = new(gate, a => a());
+            // The queue posts its changes to the UI thread, as the app's does. An inline post raised them on the
+            // job's thread, where the shell's status rows synced while the UI thread disposed them.
+            using DemoProcessingQueue queue = new(gate, a => Dispatcher.UIThread.Post(a));
             MainViewModel shell = new(processingQueue: queue);
             try
             {
@@ -343,7 +346,7 @@ public class Playback2DExportStatusSurfaceTests
                     return 0;
                 }, null, stop.Token);
                 await running.Task.WaitAsync(TimeSpan.FromSeconds(10));
-                bool packRunning = shell.IsIdleBlocked();
+                bool packRunning = await Settles(() => shell.IsIdleBlocked());
 
                 await stop.CancelAsync();
                 try
@@ -359,7 +362,8 @@ public class Playback2DExportStatusSurfaceTests
                 {
                     await Assert.That(before).IsFalse();
                     await Assert.That(packRunning).IsTrue();
-                    await Assert.That(shell.IsIdleBlocked()).IsFalse().Because("an ended pack no longer holds idle off");
+                    await Assert.That(await Settles(() => !shell.IsIdleBlocked())).IsTrue()
+                        .Because("an ended pack no longer holds idle off");
                 }
             }
             finally
@@ -367,6 +371,18 @@ public class Playback2DExportStatusSurfaceTests
                 shell.Dispose();
             }
         });
+
+    // The queue's state reaches the shell through posted changes, so it lands a dispatcher turn or two after
+    // the job does. Yields the UI thread until the condition holds, for up to five seconds.
+    private static async Task<bool> Settles(Func<bool> condition)
+    {
+        for (int i = 0; i < 500 && !condition(); i++)
+        {
+            await Task.Delay(10);
+        }
+
+        return condition();
+    }
 
     /// <summary>
     ///     Exit cancels every export that owns an ffmpeg child and a half-written file, not only the 2D tab's: an
@@ -382,7 +398,9 @@ public class Playback2DExportStatusSurfaceTests
             using Playback2DExportStatusViewModel tabStatus = new(tabJob);
             using Playback2DExportStatusViewModel mountedStatus = new(mountedJob);
             using HeavyJobGate gate = new();
-            using DemoProcessingQueue queue = new(gate, a => a());
+            // The queue posts its changes to the UI thread, as the app's does. An inline post raised them on the
+            // job's thread, where the shell's status rows synced while the UI thread disposed them.
+            using DemoProcessingQueue queue = new(gate, a => Dispatcher.UIThread.Post(a));
             MainViewModel shell = new(processingQueue: queue);
             try
             {
