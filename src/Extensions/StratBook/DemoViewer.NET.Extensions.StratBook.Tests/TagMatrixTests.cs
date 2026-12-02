@@ -376,6 +376,10 @@ public class TagMatrixTests
             Teams = new TeamIdentityService(null, Cache.Library(), _facts, run: _inline);
             Store = new TagStore(null);
             Queue = new ReviewQueue(null);
+            // Built inline, so each result lands on the UI thread before the pick that asked for it returns,
+            // as the app's post does. With the default Task.Run and no post, a superseded build applied on a
+            // pool thread while the test set its next field; the field change saw Apply's guard and was
+            // dropped, and the test read the older table.
             Matrix = new TagMatrixTabViewModel(Store, new ExtensionReviewQueue(Queue), Cache.Library().FindBySha256,
                 Teams,
                 tab =>
@@ -383,7 +387,7 @@ public class TagMatrixTests
                     SelectedTabs.Add(tab);
                     return true;
                 },
-                debounce: TimeSpan.Zero, isBrowser: false);
+                debounce: TimeSpan.Zero, isBrowser: false, run: _inline);
         }
 
         private DemoCacheStore Cache { get; }
