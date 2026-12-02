@@ -181,8 +181,10 @@ public static class GrenadeWalker
                 ReleaseFacts? fire = null;
                 if (resolved)
                 {
+                    // Ends a tick before the spawn, as the unresolved join does: a release on the spawn tick is the
+                    // thrower's next grenade, and taking it as the latest would leave that throw without its own.
                     fire = LatestRelease(releases, slot, p.ClassName, p.SpawnTick - GrenadeRules.ReleaseLookbackTicks,
-                        p.SpawnTick, claimed);
+                        p.SpawnTick - GrenadeRules.ReleaseToSpawnShortestTicks, claimed);
                 }
                 else if (JoinThrower(releases, p, claimed) is { } joined)
                 {

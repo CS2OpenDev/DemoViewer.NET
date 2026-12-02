@@ -179,18 +179,39 @@ public class TeamIdentityRealDemoTests
 
         (Guid teamId, int endSide) = onT is not null ? (onT.Id, 2) : (onCt!.Id, 3);
 
+        // A pro or FACEIT demo can open with warmup, a knife round and a second warmup for the winner to pick a
+        // side, and the demo's round numbers count them. No roster sits a side in those, so match round one is
+        // the first round the team has a side in, and the rest of the demo must keep one.
+        ClipRound? firstPlayed = rounds.FirstOrDefault(r => teams.SideAtRound(path, teamId, r.Number) is not null);
+        await Assert.That(firstPlayed).IsNotNull().Because("the roster's five sat a real side in some round");
+        int opening = firstPlayed!.Number;
+
         // The demo's last round can be a truncated tail with fewer than three of the five still seated;
         // every other round is a real one (RoundIndexRealDemoTests carries the same caveat).
         ClipRound safeLast = rounds.Count > 1 ? rounds[^2] : rounds[^1];
 
+        // Sides swap at the half and at every overtime half, so the last full round is on the end side only
+        // when it shares a half with the final round. A demo that ends on the first round of a half does not.
+        int expected = HalfOf(safeLast.Number - opening + 1) == HalfOf(rounds[^1].Number - opening + 1)
+            ? endSide
+            : 5 - endSide;
+
         using (Assert.Multiple())
         {
-            await Assert.That(teams.SideAtRound(path, teamId, safeLast.Number)).IsEqualTo(endSide)
+            await Assert.That(teams.SideAtRound(path, teamId, safeLast.Number)).IsEqualTo(expected)
                 .Because("no sub reached this roster before its last full round");
-            await Assert.That(teams.SideAtRound(path, teamId, rounds[0].Number)).IsNotNull()
-                .Because("the roster's five sat one real side or the other in round 1 too");
+            await Assert.That(opening - rounds[0].Number).IsLessThanOrEqualTo(2)
+                .Because("at most a knife round and its warmup come before match round one");
+            await Assert.That(rounds.Where(r => r.Number >= opening && r.Number <= safeLast.Number)
+                    .All(r => teams.SideAtRound(path, teamId, r.Number) is not null)).IsTrue()
+                .Because("once the match starts, the roster sits a side in every round");
             await Assert.That(teams.SideAtRound(path, Guid.NewGuid(), rounds[0].Number)).IsNull()
                 .Because("not a team of this demo");
         }
     }
+
+    // Which half a match round is in, counting overtime halves: MR12 regulation, then overtime in halves of
+    // three rounds, the CS2 competitive and pro default.
+    private static int HalfOf(int matchRound) =>
+        matchRound <= 24 ? (matchRound - 1) / 12 : 2 + (matchRound - 25) / 3;
 }

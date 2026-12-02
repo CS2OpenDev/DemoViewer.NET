@@ -376,6 +376,28 @@ public class GrenadeWalkerTests
     }
 
     [Test]
+    public async Task Plan_AReleaseOnTheSpawnTick_IsTheThrowersNextGrenade_NotThisOne()
+    {
+        // Two flashes by one resolved thrower, the second released on the tick the first appeared. Found on a pro
+        // demo: the first took the later release as its latest, and the second fell back to the first's.
+        List<ProjectileFacts> projectiles =
+        [
+            Facts(1, GrenadeProjectileClasses.Flashbang, Slot, 108, 212),
+            Facts(2, GrenadeProjectileClasses.Flashbang, Slot, 115, 219)
+        ];
+        List<ReleaseFacts> releases =
+        [
+            Release(Slot, 101, "weapon_flashbang"),
+            Release(Slot, 108, "weapon_flashbang")
+        ];
+
+        List<GrenadeThrow> plans = GrenadeWalker.Plan(projectiles, releases);
+
+        await Assert.That(string.Join(" ", plans.Select(p => $"{p.ThrowerSlot}@{p.ReleaseTick}")))
+            .IsEqualTo($"{Slot}@101 {Slot}@108");
+    }
+
+    [Test]
     public async Task Plan_FallsBackToTheSpawnOffsetAndTheRowsLookBacks_OnlyForAResolvedThrower()
     {
         ThrowerRead offset = Read(93, new Vector3(7, 7, 7), -1, 2, true, false, 2, 1f, true);
