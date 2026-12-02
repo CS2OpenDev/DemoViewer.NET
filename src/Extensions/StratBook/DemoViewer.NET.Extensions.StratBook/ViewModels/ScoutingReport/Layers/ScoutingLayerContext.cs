@@ -233,6 +233,11 @@ public sealed class ScoutingLayerContext
 
     public ScoutingReportData Data { get; }
 
+    /// <summary>The number to show for a round: its scoreboard round, see <see cref="IRoundFacts.MatchRound" />.</summary>
+    /// <param name="demoPath">The demo.</param>
+    /// <param name="round">The round number.</param>
+    public int ShownRound(string demoPath, int round) => Data.Sources.RoundFacts.ShownRound(demoPath, round);
+
     public Guid TeamId => Data.TeamId;
 
     public string TeamName => Data.TeamName;

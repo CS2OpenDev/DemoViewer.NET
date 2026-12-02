@@ -205,7 +205,7 @@ public sealed partial class StratPreviewViewModel : ObservableObject, IDisposabl
         if (d.Origin is { } origin)
         {
             fields.Add(new StratPreviewField("From", string.Create(CultureInfo.InvariantCulture,
-                $"round {origin.Round}{(origin.FileName is { } file ? " of " + file : "")}")));
+                $"round {origin.MatchRound ?? origin.Round}{(origin.FileName is { } file ? " of " + file : "")}")));
         }
 
         return fields;

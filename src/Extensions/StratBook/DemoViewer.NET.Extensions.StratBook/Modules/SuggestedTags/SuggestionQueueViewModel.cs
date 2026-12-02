@@ -18,14 +18,14 @@ public sealed partial class SuggestionRowViewModel : ObservableObject
     [ObservableProperty]
     private bool _isSelected;
 
-    internal SuggestionRowViewModel(ProposalEntry entry, int tickRate)
+    internal SuggestionRowViewModel(ProposalEntry entry, int tickRate, int shownRound)
     {
         Entry = entry;
         TagProposal p = entry.Proposal;
         int rate = tickRate > 0 ? tickRate : 64;
         Title = ProposalTrack.LabelOf(p);
         SideText = ProposalIds.SideName(p.Side);
-        RoundText = string.Create(CultureInfo.InvariantCulture, $"r{p.Round}");
+        RoundText = string.Create(CultureInfo.InvariantCulture, $"r{shownRound}");
         SecondText = entry.RoundStartTick > 0
             ? SuggestionQueueViewModel.Clock((p.TriggerTick - entry.RoundStartTick) / (double)rate)
             : "";
@@ -137,6 +137,9 @@ public sealed partial class SuggestionQueueViewModel : ObservableObject, IDispos
     [ObservableProperty]
     private string _roundFilter = AllRounds;
 
+    // Each round filter label's round number: labels show the scoreboard's count, proposals carry the round number.
+    private readonly Dictionary<string, int> _roundOfLabel = new(StringComparer.Ordinal);
+
     [ObservableProperty]
     private double _minConfidence;
 
@@ -214,6 +217,10 @@ public sealed partial class SuggestionQueueViewModel : ObservableObject, IDispos
 
     /// <summary>The demo the queue shows, or null.</summary>
     public string? DemoPath { get; private set; }
+
+    // The number a round of the open demo is shown by: the scoreboard's, when its Round Facts have it.
+    private int ShownRound(int round) =>
+        _service is not null && DemoPath is { } path ? _service.RoundFacts.ShownRound(path, round) : round;
 
     /// <summary>Every pending proposal of the demo, before the filters.</summary>
     public int PendingCount => _set?.Pending.Count ?? 0;
@@ -307,13 +314,21 @@ public sealed partial class SuggestionQueueViewModel : ObservableObject, IDispos
     public void Reload()
     {
         _set = _service is not null && DemoPath is { } path ? _service.Load(path, _sha256) : null;
-        _track.SetProposals(_set?.Pending.Select(e => e.Proposal) ?? []);
-        List<string> rounds =
-        [
-            AllRounds,
-            .. (_set?.Pending ?? []).Select(e => e.Proposal.Round).Distinct().Order()
-            .Select(r => string.Create(CultureInfo.InvariantCulture, $"round {r}"))
-        ];
+        _track.SetProposals(_set?.Pending.Select(e => e.Proposal) ?? [], ShownRound);
+        _roundOfLabel.Clear();
+        List<string> rounds = [AllRounds];
+        foreach (int r in (_set?.Pending ?? []).Select(e => e.Proposal.Round).Distinct().Order())
+        {
+            string label = string.Create(CultureInfo.InvariantCulture, $"round {ShownRound(r)}");
+            if (_roundOfLabel.ContainsKey(label))
+            {
+                label = string.Create(CultureInfo.InvariantCulture, $"{label} (demo round {r})");
+            }
+
+            _roundOfLabel[label] = r;
+            rounds.Add(label);
+        }
+
         if (!RoundFilters.SequenceEqual(rounds, StringComparer.Ordinal))
         {
             string keep = RoundFilter;
@@ -674,7 +689,7 @@ public sealed partial class SuggestionQueueViewModel : ObservableObject, IDispos
                 }
             }
 
-            Rows.Add(new SuggestionRowViewModel(entry, rate));
+            Rows.Add(new SuggestionRowViewModel(entry, rate, ShownRound(entry.Proposal.Round)));
         }
 
         _selected = null;
@@ -724,12 +739,8 @@ public sealed partial class SuggestionQueueViewModel : ObservableObject, IDispos
         EditorChanged?.Invoke();
     }
 
-    // The round the filter names, or null for every round.
-    private int? RoundOfFilter() =>
-        RoundFilter.StartsWith("round ", StringComparison.Ordinal)
-        && int.TryParse(RoundFilter.AsSpan(6), NumberStyles.Integer, CultureInfo.InvariantCulture, out int round)
-            ? round
-            : null;
+    // The round number the filter names, or null for every round.
+    private int? RoundOfFilter() => _roundOfLabel.TryGetValue(RoundFilter, out int round) ? round : null;
 
     private void CancelModes()
     {

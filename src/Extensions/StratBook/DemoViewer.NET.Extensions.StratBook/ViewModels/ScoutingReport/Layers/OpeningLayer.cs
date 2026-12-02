@@ -267,13 +267,14 @@ public sealed class OpeningLayer() : ScoutingLayerBase("opening", "Opening duels
         rows.Add(new ScoutingInspectorRow
         {
             Label = "Watch the duel",
-            Value = $"round {clip.RoundNumber}",
+            Value = $"round {context.ShownRound(clip.DemoPath, clip.RoundNumber)}",
             StarText = "watch duel",
             Rounds = [clip],
             OpenTitle = $"{context.Prefix} · {player} {what}",
             Play = (clip.DemoPath, clip.FromTick)
         });
-        return new ScoutingMarkInfo($"{player} · {what} · round {clip.RoundNumber}", rows)
+        return new ScoutingMarkInfo(
+            $"{player} · {what} · round {context.ShownRound(clip.DemoPath, clip.RoundNumber)}", rows)
         {
             Hint = others.Count > 0 ? $"ring {player}'s other {Plural(others.Count, "opening duel")}" : "",
             Detail =

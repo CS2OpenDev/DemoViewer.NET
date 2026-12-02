@@ -73,6 +73,10 @@ public sealed partial class ResultCardsViewModel : ExtensionViewModel
     private readonly Func<byte[], Bitmap?> _decode;
     private readonly IExtensionLibrary _library;
     private readonly IRoundFacts? _roundFacts;
+
+    /// <summary>The Round Facts the cards read, or null.</summary>
+    internal IRoundFacts? RoundFacts => _roundFacts;
+
     private readonly Func<ISituationPlayback?> _playback;
     private readonly Action<Action> _post;
     private readonly Func<SituationThumbnailRenderer> _renderer;

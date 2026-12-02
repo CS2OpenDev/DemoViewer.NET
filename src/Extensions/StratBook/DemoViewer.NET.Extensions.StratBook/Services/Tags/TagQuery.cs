@@ -102,6 +102,12 @@ public sealed record PositionPredicate(
 ///     Position predicates, all of which must hold (each may be met by a different point); null or empty does
 ///     not filter. Trailing, so every earlier slice reads the same.
 /// </param>
+/// <param name="ShownRound">
+///     The number <paramref name="Rounds" /> and the round axis read for an instance's round, given its document;
+///     null reads the round number. The Matrix passes the scoreboard's count, so "1-12" is the first half on a demo
+///     that opens with warmup or a knife round. 0 or less is no match round: no round set holds it and the round
+///     axis leaves it out. Refs still carry the round number.
+/// </param>
 public sealed record TagSlice(
     IReadOnlySet<string>? Demos,
     IReadOnlySet<string>? Codes,
@@ -109,7 +115,8 @@ public sealed record TagSlice(
     IReadOnlySet<int>? Rounds,
     TagSource? Source,
     DateTime? CreatedAfterUtc,
-    IReadOnlyList<PositionPredicate>? Positions = null)
+    IReadOnlyList<PositionPredicate>? Positions = null,
+    Func<TagDocument, int, int>? ShownRound = null)
 {
     /// <summary>No clause set: every instance the default source rule admits.</summary>
     public static TagSlice Everything { get; } = new(null, null, [], null, null, null);
@@ -202,13 +209,13 @@ public static class TagQuery
         HashSet<string> columnKeys = new(StringComparer.Ordinal);
         foreach ((TagDocument document, TagInstance instance) in Matching(docs, slice))
         {
-            IReadOnlyList<string> rowValues = KeysOf(rows, document, instance);
+            IReadOnlyList<string> rowValues = KeysOf(rows, document, instance, slice);
             if (rowValues.Count == 0)
             {
                 continue;
             }
 
-            IReadOnlyList<string> columnValues = KeysOf(columns, document, instance);
+            IReadOnlyList<string> columnValues = KeysOf(columns, document, instance, slice);
             if (columnValues.Count == 0)
             {
                 continue;
@@ -270,7 +277,7 @@ public static class TagQuery
 
             foreach (TagInstance instance in document.Instances)
             {
-                if (Admits(slice, instance))
+                if (Admits(slice, document, instance))
                 {
                     yield return (document, instance);
                 }
@@ -278,7 +285,7 @@ public static class TagQuery
         }
     }
 
-    private static bool Admits(TagSlice slice, TagInstance instance)
+    private static bool Admits(TagSlice slice, TagDocument document, TagInstance instance)
     {
         if (!SourceAdmits(slice.Source, instance.Source))
         {
@@ -290,7 +297,8 @@ public static class TagQuery
             return false;
         }
 
-        if (slice.Rounds is not null && (instance.Round is not { } round || !slice.Rounds.Contains(round)))
+        if (slice.Rounds is not null
+            && (instance.Round is not { } round || !slice.Rounds.Contains(Shown(slice, document, round))))
         {
             return false;
         }
@@ -345,12 +353,15 @@ public static class TagQuery
         _ => instance.Labels.Concat(instance.Facts)
     };
 
-    private static IReadOnlyList<string> KeysOf(PivotAxis axis, TagDocument document, TagInstance instance) =>
+    private static IReadOnlyList<string> KeysOf(PivotAxis axis, TagDocument document, TagInstance instance,
+        TagSlice slice) =>
         axis switch
         {
             PivotAxis.Code => [instance.Code],
             PivotAxis.Demo => [document.Demo.Sha256],
-            PivotAxis.Round => instance.Round is { } round ? [round.ToString(CultureInfo.InvariantCulture)] : [],
+            PivotAxis.Round => instance.Round is { } round && Shown(slice, document, round) is > 0 and var shown
+                ? [shown.ToString(CultureInfo.InvariantCulture)]
+                : [],
             // Distinct so a value the instance repeats (or that both namespaces carry, under Any) counts once.
             PivotAxis.Label label =>
             [
@@ -361,6 +372,9 @@ public static class TagQuery
             ],
             _ => []
         };
+
+    private static int Shown(TagSlice slice, TagDocument document, int round) =>
+        slice.ShownRound?.Invoke(document, round) ?? round;
 
     private static TagInstanceRef RefOf(TagDocument document, TagInstance instance) =>
         new(document.Demo.Sha256, instance.Id, instance.Code, instance.FromTick, instance.ToTick, instance.Round);

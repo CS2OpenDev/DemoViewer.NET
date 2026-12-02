@@ -164,6 +164,9 @@ public sealed class StratMiningService : IExtensionResident, IDisposable
     /// <summary>The builder, for its cache counts.</summary>
     internal RoundSignatureBuilder Signatures { get; }
 
+    /// <summary>The Round Facts the miner reads, which also name its rounds by their scoreboard number.</summary>
+    internal IRoundFacts RoundFacts => _roundFacts;
+
     /// <summary>How long the cache has to stay quiet before a re-mine; <see cref="Timeout.InfiniteTimeSpan" /> turns it off.</summary>
     public TimeSpan QuietDelay { get; set; } = TimeSpan.FromSeconds(30);
 

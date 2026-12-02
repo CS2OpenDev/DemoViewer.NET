@@ -15,16 +15,22 @@ namespace DemoViewer.NET.Extensions.StratBook.ViewModels.ScoutingReport.Layers;
 /// </summary>
 /// <param name="review">The Review Queue; null says so on open.</param>
 /// <param name="selectTab">Shows a tab by id; null stays on the Scouting Report.</param>
-public sealed class ScoutingReviewOpener(IExtensionReviewQueue? review, Func<string, bool>? selectTab)
+/// <param name="roundFacts">Names each round by its scoreboard number; null names it by its round number.</param>
+public sealed class ScoutingReviewOpener(
+    IExtensionReviewQueue? review,
+    Func<string, bool>? selectTab,
+    IRoundFacts? roundFacts = null)
 {
     /// <summary>The clip for one round behind a number: its note is the number's title and the round.</summary>
     /// <param name="title">What the number counts.</param>
     /// <param name="round">The round.</param>
     /// <param name="teamId">The scouting report's team.</param>
-    public static ReviewClip ClipFor(string title, TendencyRound round, Guid? teamId)
+    /// <param name="roundFacts">Names the round by its scoreboard number; null names it by its round number.</param>
+    public static ReviewClip ClipFor(string title, TendencyRound round, Guid? teamId, IRoundFacts? roundFacts = null)
     {
         ArgumentNullException.ThrowIfNull(round);
-        return ReviewClip.Clip(round.DemoPath, round.FromTick, round.ToTick, $"{title} · round {round.RoundNumber}",
+        return ReviewClip.Clip(round.DemoPath, round.FromTick, round.ToTick,
+            $"{title} · round {roundFacts.ShownRound(round.DemoPath, round.RoundNumber)}",
             ReviewSources.ScoutingReport, round.TickRate, round.Sha256, teamId);
     }
 
@@ -46,7 +52,7 @@ public sealed class ScoutingReviewOpener(IExtensionReviewQueue? review, Func<str
             return "no Review Queue on this host";
         }
 
-        int added = review.Add(rounds.Select(r => ClipFor(title, r, teamId)),
+        int added = review.Add(rounds.Select(r => ClipFor(title, r, teamId, roundFacts)),
             $"Scouting report · {teamName} · {title}", ScoutingLayerBase.Plural(rounds.Count, "round"));
         selectTab?.Invoke(ReviewQueueModule.TabId);
         return added == 0 ? "already in Review" : $"{ScoutingLayerBase.Plural(added, "round")} sent to Review";

@@ -119,7 +119,8 @@ public sealed class SetupsLayer() : ScoutingLayerBase("setups", "Setups", Scouti
         {
             CountLabel = $"{rounds.Count} rds",
             Marks = Marks(rounds, places, colors, context.Isolated, names,
-                [.. heatmaps.SelectMany(h => h.Rounds.Select(r => (r, ScoutingReportLines.BuyLabelFor(h.Buy))))]),
+                [.. heatmaps.SelectMany(h => h.Rounds.Select(r => (r, ScoutingReportLines.BuyLabelFor(h.Buy))))],
+                context.Data.Sources.RoundFacts),
             Reads = [ReadFor(context, heatmaps, names)],
             Sections = sections,
             Legend =
@@ -143,10 +144,11 @@ public sealed class SetupsLayer() : ScoutingLayerBase("setups", "Setups", Scouti
     /// <param name="isolated">The isolated player's key, or null.</param>
     /// <param name="names">Roster names by key, for the marks' cards; null uses the in-game names.</param>
     /// <param name="buys">Each round's buy label, for the round dots' cards.</param>
+    /// <param name="roundFacts">Shows each round by its scoreboard number; null shows the round number.</param>
     public static IReadOnlyList<ScoutingMapMark> Marks(IEnumerable<SetupHeatmapRound> rounds,
         IReadOnlyList<SetupPlayerPlace> places, IReadOnlyDictionary<string, ScoutingColor> colors, string? isolated,
         IReadOnlyDictionary<string, string>? names = null,
-        IReadOnlyList<(SetupHeatmapRound Round, string Buy)>? buys = null)
+        IReadOnlyList<(SetupHeatmapRound Round, string Buy)>? buys = null, IRoundFacts? roundFacts = null)
     {
         names ??= new Dictionary<string, string>();
         Dictionary<SetupHeatmapRound, string> buyOf = new(ReferenceEqualityComparer.Instance);
@@ -181,7 +183,7 @@ public sealed class SetupsLayer() : ScoutingLayerBase("setups", "Setups", Scouti
                     Opacity: 0.8f * Fade(player.Key))
                 {
                     Info = RoundInfo(round, player, spot, held, names, colors,
-                        buyOf.TryGetValue(round, out string? buy) ? buy : null)
+                        buyOf.TryGetValue(round, out string? buy) ? buy : null, roundFacts)
                 };
                 (player.Key == isolated ? front : marks).Add(dot);
             }
@@ -207,7 +209,7 @@ public sealed class SetupsLayer() : ScoutingLayerBase("setups", "Setups", Scouti
     // other four where they held that round.
     private static ScoutingMarkInfo RoundInfo(SetupHeatmapRound round, SetupRoundPlayer player, SetupSample spot,
         List<(SetupRoundPlayer Player, SetupSample Spot)> held, IReadOnlyDictionary<string, string> names,
-        IReadOnlyDictionary<string, ScoutingColor> colors, string? buy)
+        IReadOnlyDictionary<string, ScoutingColor> colors, string? buy, IRoundFacts? roundFacts)
     {
         SetupRoundDetail detail = round.Detail!;
         string name = ScoutingPlayerColors.NameOf(names, player.Key, player.Name);
@@ -241,7 +243,7 @@ public sealed class SetupsLayer() : ScoutingLayerBase("setups", "Setups", Scouti
             rows.Insert(1, new ScoutingInspectorRow { Label = "Buy", Value = buy, StarText = "buy" });
         }
 
-        return new ScoutingMarkInfo($"{name} · round {round.RoundNumber}", rows)
+        return new ScoutingMarkInfo($"{name} · round {roundFacts.ShownRound(round.DemoPath, round.RoundNumber)}", rows)
         {
             Hint = "ring where the other CTs held that round",
             Detail =

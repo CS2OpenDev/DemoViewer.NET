@@ -306,7 +306,7 @@ public sealed partial class DetectedStratsViewModel : ObservableObject, IDisposa
                 .OrderBy(p => p.Pattern.UtilityCompared ? 0 : 1)
                 .ThenByDescending(p => p.Pattern.Support)
                 .ThenBy(p => p.Pattern.Spread)
-                .Select(p => new DetectedRowViewModel(p, _teamName, ExecuteLeadSeconds))
+                .Select(p => new DetectedRowViewModel(p, _teamName, ExecuteLeadSeconds, _mining?.RoundFacts))
         ];
         _refreshing = true;
         try
@@ -395,7 +395,12 @@ public sealed partial class DetectedStratsViewModel : ObservableObject, IDisposa
 /// <summary>One detected pattern in the list, and its detail when selected.</summary>
 public sealed class DetectedRowViewModel
 {
-    public DetectedRowViewModel(DetectedPattern detected, Func<Guid, string?> teamName, int executeLeadSeconds)
+    /// <param name="detected">The pattern and its state.</param>
+    /// <param name="teamName">A team's name by id.</param>
+    /// <param name="executeLeadSeconds">How far before the take an execute's member opens.</param>
+    /// <param name="roundFacts">Shows member rounds by their scoreboard number; null shows the round number.</param>
+    public DetectedRowViewModel(DetectedPattern detected, Func<Guid, string?> teamName, int executeLeadSeconds,
+        IRoundFacts? roundFacts = null)
     {
         MinedPattern p = detected.Pattern;
         Key = p.Key;
@@ -434,7 +439,7 @@ public sealed class DetectedRowViewModel
                 m.TeamId is { } id ? teamName(id) : null,
                 p.Kind == PatternKind.Execute
                     ? Math.Max(m.FreezeEndTick, m.AnchorTick - executeLeadSeconds * Math.Max(1, m.TickRate))
-                    : m.FreezeEndTick))
+                    : m.FreezeEndTick) { ShownRound = roundFacts.ShownRound(m.DemoPath, m.Round) })
         ];
     }
 
@@ -476,7 +481,11 @@ public sealed record DetectedMemberRow(
     string? Team,
     int OpenTick)
 {
-    public string Line => string.Create(CultureInfo.InvariantCulture, $"Round {Round} · {FileName}")
+    /// <summary>The round as the scoreboard counts it; 0 shows <see cref="Round" />.</summary>
+    public int ShownRound { get; init; }
+
+    public string Line => string.Create(CultureInfo.InvariantCulture,
+            $"Round {(ShownRound > 0 ? ShownRound : Round)} · {FileName}")
         + (Result.Length > 0 ? $" · {Result}" : "")
         + (Team is null ? "" : $" · {Team}");
 }

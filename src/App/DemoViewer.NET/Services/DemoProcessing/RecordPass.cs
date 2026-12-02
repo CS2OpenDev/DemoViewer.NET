@@ -49,8 +49,10 @@ public interface IRecordPass
 ///     again on the next run, so a pass held while another extension was off is taken once it comes on. A demo held at several paths is one
 ///     demo: it is visited, run and faulted once, through its primary path.
 ///     <para>
-///         A row written by an index older than version 3 carries no side players. When a pass reads such a
-///         demo's record anyway, the row is refreshed from it, so the index fills in as record passes go.
+///         A row written by an index older than version 3 carries no side players, and one written before the
+///         index mirrored Round Facts' match rounds carries no <see cref="DemoCacheIndexEntry.MatchRounds" />. When a
+///         pass reads such a demo's record anyway, the row is refreshed from it, so the index fills in as record
+///         passes go. <see cref="MatchRoundsPass" /> asks for the demos that would otherwise never be read.
 ///     </para>
 /// </summary>
 public sealed class RecordPassRunner : IDisposable
@@ -335,7 +337,8 @@ public sealed class RecordPassRunner : IDisposable
         }
 
         bool refreshed = false;
-        if ((entry.CtPlayers is null || entry.TPlayers is null) && record.Parse.IsPresent
+        if ((((entry.CtPlayers is null || entry.TPlayers is null) && record.Parse.IsPresent)
+             || (entry.MatchRounds is null && (record.RoundFacts is not null || Facts.RoundFactsRecords.RoundFactsStamp(record) is not null)))
             && _store.RefreshIndexRow(record))
         {
             refreshed = true;

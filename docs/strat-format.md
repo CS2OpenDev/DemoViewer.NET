@@ -83,7 +83,10 @@ files to `<owner>/<map>/.trash/` rather than removing them.
   commit (see "The history log" below), together with `modifiedUtc`.
 * **`origin`** is set when Create Strat From Round made the strat, or when a mined pattern was added to
   the book (then it names the pattern's most typical round): the demo it came from, keyed by content hash,
-  never by path, plus the round number (`ClipRound.Number`, never `m_totalRoundsPlayed + 1`).
+  never by path, plus the round number (`ClipRound.Number`, never `m_totalRoundsPlayed + 1`). Create Strat From
+  Round also writes `matchRound`, the scoreboard's round from the demo's Round Facts, which is what a label shows:
+  the round number counts warmup and knife rounds, so on a pro or FACEIT demo it runs one or two ahead. Without
+  `matchRound` (older files, mined strats) the label shows `round`.
 * **A mined strat** (Strat Mining's Detected inbox) carries the tag `mined` and an `extra.mined` object:
   `Key` (the pattern's identity, stable across re-mines), `Support` (rounds), `Spread` (the largest
   distance between two of them), `UtilityCompared` (false when some of its demos had no grenade rows) and

@@ -142,7 +142,7 @@ public sealed class PlantsLayer() : ScoutingLayerBase("plants", "Plants", Scouti
         {
             CountLabel = $"{planted} plants",
             Reads = reads,
-            Marks = Marks(reading),
+            Marks = Marks(reading, context.Data.Sources.RoundFacts),
             Legend =
             [
                 new ScoutingLegendEntry(new ScoutingSwatch(ScoutingMarkShape.Dot, ScoutingColor.T),
@@ -158,7 +158,8 @@ public sealed class PlantsLayer() : ScoutingLayerBase("plants", "Plants", Scouti
 
     /// <summary>The marks of a reading: one per plant, filled when won and a ring when lost, and a badge per named spot.</summary>
     /// <param name="reading">The numbers.</param>
-    public static IReadOnlyList<ScoutingMapMark> Marks(PlantReading reading)
+    /// <param name="roundFacts">Shows each round by its scoreboard number; null shows the round number.</param>
+    public static IReadOnlyList<ScoutingMapMark> Marks(PlantReading reading, IRoundFacts? roundFacts = null)
     {
         ArgumentNullException.ThrowIfNull(reading);
         Dictionary<(string, int), PlantSpot> spotOf = [];
@@ -178,7 +179,7 @@ public sealed class PlantsLayer() : ScoutingLayerBase("plants", "Plants", Scouti
                 ? new ScoutingMapMark(p.X, p.Y, p.Z, ScoutingMarkShape.Dot, ScoutingColor.T, WonSize, Opacity: 0.9f)
                 : new ScoutingMapMark(p.X, p.Y, p.Z, ScoutingMarkShape.Ring, ScoutingColor.T, LostSize)) with
             {
-                Info = PointInfo(p, SpotOf(p))
+                Info = PointInfo(p, SpotOf(p), roundFacts)
             })
         ];
         marks.AddRange(reading.Spots.Where(s => s.HasCentre).Select(s =>
@@ -190,8 +191,9 @@ public sealed class PlantsLayer() : ScoutingLayerBase("plants", "Plants", Scouti
     }
 
     // One plant: the site and spot, the buy, whether the round was won, the plant to watch.
-    private static ScoutingMarkInfo PointInfo(PlantSpotPoint point, PlantSpot? spot)
+    private static ScoutingMarkInfo PointInfo(PlantSpotPoint point, PlantSpot? spot, IRoundFacts? roundFacts)
     {
+        int shown = roundFacts.ShownRound(point.Round.DemoPath, point.Round.RoundNumber);
         List<ScoutingInspectorRow> rows =
         [
             new() { Label = "Spot", Value = spot?.Label ?? $"{point.Site} site", StarText = "plant spot" },
@@ -200,14 +202,14 @@ public sealed class PlantsLayer() : ScoutingLayerBase("plants", "Plants", Scouti
             new()
             {
                 Label = "Watch the plant",
-                Value = $"round {point.Round.RoundNumber}",
+                Value = $"round {shown}",
                 StarText = "watch plant",
                 Rounds = [point.Round],
                 OpenTitle = $"plant {point.Site} · {spot?.Label ?? "spot"}",
                 Play = (point.Round.DemoPath, point.Round.FromTick)
             }
         ];
-        return new ScoutingMarkInfo($"Plant {point.Site} · round {point.Round.RoundNumber}", rows);
+        return new ScoutingMarkInfo($"Plant {point.Site} · round {shown}", rows);
     }
 
     // A numbered plant spot: how often they plant there and how those rounds go; clicking rings each plant.

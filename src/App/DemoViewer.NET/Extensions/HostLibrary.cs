@@ -617,6 +617,8 @@ internal sealed class ExtensionFactsView(IAnalysisFacts inner, ExtensionGuard gu
 
         public RoundFacts? RoundAt(string demoPath, int frameClockTick) => rows.RoundAt(demoPath, frameClockTick);
 
+        public int? MatchRound(string demoPath, int round) => rows.MatchRound(demoPath, round);
+
         public IReadOnlyList<FactLabel> FactsFor(string demoPath, int round, int? atTick = null) =>
             rows.FactsFor(demoPath, round, atTick);
 

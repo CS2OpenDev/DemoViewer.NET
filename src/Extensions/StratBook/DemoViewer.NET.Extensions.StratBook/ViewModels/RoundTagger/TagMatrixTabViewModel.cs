@@ -63,6 +63,7 @@ public sealed partial class TagMatrixTabViewModel : ExtensionViewModel, IWorkspa
     private readonly Func<string, LibraryDemo?> _indexBySha;
     private readonly Action<Action> _post;
     private readonly Func<Action, Task> _run;
+    private readonly IRoundFacts? _roundFacts;
     private readonly IExtensionReviewQueue? _review;
     private readonly Func<string, bool>? _selectTab;
     private readonly TagStore _store;
@@ -111,6 +112,10 @@ public sealed partial class TagMatrixTabViewModel : ExtensionViewModel, IWorkspa
     /// <param name="debounce">How long a burst of field changes is folded; 150 ms by default.</param>
     /// <param name="isBrowser">Whether the host is the WASM head; null reads the runtime.</param>
     /// <param name="run">Runs a rebuild: a processing-queue item in the app, the pool when null.</param>
+    /// <param name="roundFacts">
+    ///     Reads the round field and the round axis by the scoreboard's count; null reads round numbers, which run
+    ///     ahead of the match on a demo that opens with warmup or a knife round.
+    /// </param>
     public TagMatrixTabViewModel(
         TagStore store,
         IExtensionReviewQueue? review = null,
@@ -120,10 +125,12 @@ public sealed partial class TagMatrixTabViewModel : ExtensionViewModel, IWorkspa
         Action<Action>? post = null,
         TimeSpan? debounce = null,
         bool? isBrowser = null,
-        Func<Action, Task>? run = null)
+        Func<Action, Task>? run = null,
+        IRoundFacts? roundFacts = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         _run = run ?? Task.Run;
+        _roundFacts = roundFacts;
         _store = store;
         _review = review;
         _indexBySha = indexBySha ?? (_ => null);
@@ -329,7 +336,7 @@ public sealed partial class TagMatrixTabViewModel : ExtensionViewModel, IWorkspa
         foreach (TagInstanceRef instance in cell.Refs)
         {
             if (TagClips.FromTag(instance, sha => _indexBySha(sha)?.FilePath,
-                    _tickRates.GetValueOrDefault(instance.Sha256)) is { } clip)
+                    _tickRates.GetValueOrDefault(instance.Sha256), _roundFacts) is { } clip)
             {
                 clips.Add(clip);
             }
@@ -648,7 +655,18 @@ public sealed partial class TagMatrixTabViewModel : ExtensionViewModel, IWorkspa
             columns = label;
         }
 
-        TagSlice slice = new(demos, null, where, inputs.Rounds, inputs.Source, null);
+        Dictionary<string, string?> pathOf = new(StringComparer.Ordinal);
+        foreach ((string sha, string? path) in scope)
+        {
+            pathOf.TryAdd(sha, path);
+        }
+
+        TagSlice slice = new(demos, null, where, inputs.Rounds, inputs.Source, null,
+            ShownRound: _roundFacts is null
+                ? null
+                : (doc, round) => pathOf.GetValueOrDefault(doc.Demo.Sha256) is { } path
+                    ? _roundFacts.MatchRound(path, round) ?? round
+                    : round);
         TagMatrixTable table = new(TagQuery.Pivot(docs, slice, inputs.Rows.Axis, columns.Axis));
         int found = TagQuery.Find(docs, slice).Count;
 

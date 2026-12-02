@@ -54,6 +54,7 @@ public sealed partial class UtilityBookTabViewModel : ExtensionViewModel, IWorks
     private readonly GrenadeIndex _index;
     private readonly Func<string, IMapAssetLease?> _loadMapAsset;
     private readonly ISituationPlayback? _playback;
+    private readonly IRoundFacts? _roundFacts;
     private readonly Dictionary<string, LandingGroup> _groups = new(StringComparer.Ordinal);
     private readonly Action<Action> _background;
     private readonly Action<Action> _post;
@@ -117,11 +118,14 @@ public sealed partial class UtilityBookTabViewModel : ExtensionViewModel, IWorks
     ///     tab, which falls back to the first indexed map.
     /// </param>
     /// <param name="clips">What a position card's Render clip asks; the card offers none when null.</param>
+    /// <param name="roundFacts">Names each throw's round by the scoreboard's count; null names it by its round number.</param>
     public UtilityBookTabViewModel(GrenadeIndex index, ISituationPlayback? playback = null, bool? isBrowser = null,
         Func<string, IMapAssetLease?>? loadMapAsset = null, Func<string, DateTime?>? demoDate = null,
         string? clipDirectory = null, Action<Action>? background = null,
-        Action<Action>? post = null, string? lockedMap = null, LineupClipService? clips = null)
+        Action<Action>? post = null, string? lockedMap = null, LineupClipService? clips = null,
+        IRoundFacts? roundFacts = null)
     {
+        _roundFacts = roundFacts;
         _clips = clips;
         _lockedMap = lockedMap;
         _selectedMap = lockedMap;
@@ -618,7 +622,7 @@ public sealed partial class UtilityBookTabViewModel : ExtensionViewModel, IWorks
         Detail = selected is null
             ? null
             : new LineupDetail(focused!, selected.Lineup, _demoDate, WatchAsync, CopyAsync, selected.Technique,
-                _clipDirectory, _clips);
+                _clipDirectory, _clips, _roundFacts);
         OnPropertyChanged(nameof(FocusedGroup));
         OnPropertyChanged(nameof(HasFocus));
     }
@@ -792,9 +796,10 @@ public sealed partial class LineupDetail : ObservableObject
     /// <param name="technique">The position clicked, or null for the lineup as a whole.</param>
     /// <param name="clipDirectory">Where the position's clip pair lives; no clip when null.</param>
     /// <param name="clips">Renders the clip on request (Render clip); none offered when null.</param>
+    /// <param name="roundFacts">Names each throw's round by the scoreboard's count; null names it by its round number.</param>
     public LineupDetail(LandingGroup group, GrenadeLineup lineup, Func<string, DateTime?> demoDate,
         Func<IndexedGrenade, Task> watch, Func<string, Task> copy, LineupTechnique? technique = null,
-        string? clipDirectory = null, LineupClipService? clips = null)
+        string? clipDirectory = null, LineupClipService? clips = null, IRoundFacts? roundFacts = null)
     {
         Lineup = lineup;
         Technique = technique;
@@ -838,7 +843,8 @@ public sealed partial class LineupDetail : ObservableObject
                      .ThenBy(t => t.Row.ReleaseTick))
         {
             Instances.Add(new LineupInstanceRow(grenade, demoDate(grenade.Demo.Path),
-                new AsyncRelayCommand(() => watch(grenade))));
+                new AsyncRelayCommand(() => watch(grenade)),
+                roundFacts.ShownRound(grenade.Demo.Path, grenade.Row.RoundNumber)));
         }
     }
 
@@ -926,7 +932,15 @@ public sealed partial class LineupDetail : ObservableObject
 }
 
 /// <summary>One throw from a lineup's position, as the details card lists it.</summary>
-public sealed class LineupInstanceRow(IndexedGrenade grenade, DateTime? date, IAsyncRelayCommand watch)
+/// <param name="grenade">The throw.</param>
+/// <param name="date">Its demo's date, or null.</param>
+/// <param name="watch">Opens it in 2D Playback.</param>
+/// <param name="shownRound">The throw's round as the scoreboard counts it; 0 or less shows its round number.</param>
+public sealed class LineupInstanceRow(
+    IndexedGrenade grenade,
+    DateTime? date,
+    IAsyncRelayCommand watch,
+    int shownRound = 0)
 {
     public IndexedGrenade Grenade { get; } = grenade;
 
@@ -939,7 +953,8 @@ public sealed class LineupInstanceRow(IndexedGrenade grenade, DateTime? date, IA
         grenade.Row.ThrowerName is { Length: > 0 } name ? DisplayText.Sanitize(name) : "";
 
     public string RoundText { get; } = grenade.Row.RoundNumber > 0
-        ? string.Create(CultureInfo.InvariantCulture, $"round {grenade.Row.RoundNumber}")
+        ? string.Create(CultureInfo.InvariantCulture,
+            $"round {(shownRound > 0 ? shownRound : grenade.Row.RoundNumber)}")
         : "";
 
     public string SideText { get; } = grenade.Row.ThrowerTeam switch

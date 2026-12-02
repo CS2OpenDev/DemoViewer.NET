@@ -987,6 +987,21 @@ public static class RoundFactsRules
     }
 }
 
+/// <summary>Round numbers as a person reads them.</summary>
+[PublicAPI]
+public static class RoundNumbers
+{
+    /// <summary>
+    ///     The number to show for a round: its scoreboard round when the demo's rows give it one, else the round
+    ///     number itself. See <see cref="IRoundFacts.MatchRound" />.
+    /// </summary>
+    /// <param name="facts">The host's round facts, or null without them.</param>
+    /// <param name="demoPath">Any path of the demo.</param>
+    /// <param name="round">The round number.</param>
+    public static int ShownRound(this IRoundFacts? facts, string demoPath, int round) =>
+        facts?.MatchRound(demoPath, round) is > 0 and var match ? match : round;
+}
+
 /// <summary>
 ///     Round Facts: the per-round, per-side rows the core <c>round_facts</c> ruleset writes for every demo, read
 ///     through <see cref="IAnalysisFacts.RoundFacts" />. Values are absolute per side (<c>ct</c> / <c>t</c>).
@@ -1005,6 +1020,16 @@ public interface IRoundFacts
     /// <param name="demoPath">Any path of the demo.</param>
     /// <param name="frameClockTick">Frame clock.</param>
     RoundFacts? RoundAt(string demoPath, int frameClockTick);
+
+    /// <summary>
+    ///     The scoreboard round of a round number. Round numbers count every freeze end in the demo, so on a demo
+    ///     that opens with warmup or a knife round they run ahead of the match: show this, and keep the round number
+    ///     as the key. 0 when the demo's rows say the round is no match round (warmup, a knife round, one the match
+    ///     restarted over); null when there are no rows to say. Answers from memory, so the UI thread may call it.
+    /// </summary>
+    /// <param name="demoPath">Any path of the demo.</param>
+    /// <param name="round">The round number.</param>
+    int? MatchRound(string demoPath, int round) => null;
 
     /// <summary>
     ///     The labels of one round, absolute per side. The tick-anchored group (<c>phase</c>, <c>manCount.*</c>) is

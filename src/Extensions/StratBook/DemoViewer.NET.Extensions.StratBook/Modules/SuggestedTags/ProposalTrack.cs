@@ -47,6 +47,7 @@ public sealed class ProposalTrack : ITimelineTrack
     private const uint TintHigh = 0x805AB05A;
 
     private IReadOnlyList<TagProposal> _proposals = [];
+    private Func<int, int> _shownRound = round => round;
 
     /// <summary>A step's colour as ARGB, or null for the track's own wash. The host maps steps to theme tokens here.</summary>
     public Func<ConfidenceStep, uint?>? StepColour { get; init; }
@@ -82,19 +83,21 @@ public sealed class ProposalTrack : ITimelineTrack
 
     /// <summary>One line per proposal: label, side, round, confidence.</summary>
     /// <param name="proposal">The proposal.</param>
-    private static string Tooltip(TagProposal proposal)
+    private string Tooltip(TagProposal proposal)
     {
         ArgumentNullException.ThrowIfNull(proposal);
         return string.Create(CultureInfo.InvariantCulture,
-            $"{LabelOf(proposal)} · {ProposalIds.SideName(proposal.Side)} · r{proposal.Round} · {proposal.Confidence:0.00}");
+            $"{LabelOf(proposal)} · {ProposalIds.SideName(proposal.Side)} · r{_shownRound(proposal.Round)} · {proposal.Confidence:0.00}");
     }
 
     /// <summary>Replaces what the track shows and asks the timeline to re-query.</summary>
     /// <param name="pending">The pending proposals; the track keeps its own copy of the list.</param>
-    public void SetProposals(IEnumerable<TagProposal> pending)
+    /// <param name="shownRound">The number a round is shown by; null shows the round number.</param>
+    public void SetProposals(IEnumerable<TagProposal> pending, Func<int, int>? shownRound = null)
     {
         ArgumentNullException.ThrowIfNull(pending);
         _proposals = [.. pending];
+        _shownRound = shownRound ?? (round => round);
         Changed?.Invoke();
     }
 

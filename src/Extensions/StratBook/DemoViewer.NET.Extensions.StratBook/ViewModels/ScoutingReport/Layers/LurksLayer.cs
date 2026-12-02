@@ -175,14 +175,15 @@ public sealed class LurksLayer() : ScoutingLayerBase("lurks", "Lurks", ScoutingL
         rows.Add(new ScoutingInspectorRow
         {
             Label = "Watch the round",
-            Value = $"round {lurk.Clip.RoundNumber}",
+            Value = $"round {context.ShownRound(lurk.Clip.DemoPath, lurk.Clip.RoundNumber)}",
             StarText = "watch round",
             Rounds = [lurk.Clip],
             OpenTitle = $"{context.Prefix} · {lurker.Name} lurk",
             Play = (lurk.Clip.DemoPath, lurk.Clip.FromTick),
             FollowSteamId = lurk.SteamId > 0 ? lurk.SteamId : null
         });
-        return new ScoutingMarkInfo($"{lurker.Name} · round {lurk.Clip.RoundNumber}", rows)
+        return new ScoutingMarkInfo(
+            $"{lurker.Name} · round {context.ShownRound(lurk.Clip.DemoPath, lurk.Clip.RoundNumber)}", rows)
         {
             Hint = lurker.Rounds.Count > 1 ? $"ring {lurker.Name}'s other lurks" : "",
             Detail =

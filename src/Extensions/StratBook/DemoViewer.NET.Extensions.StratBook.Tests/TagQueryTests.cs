@@ -22,6 +22,7 @@ public class TagQueryTests
     private static readonly string[] _threeCodes = ["A execute", "B execute", "Default"];
     private static readonly string[] _outcomes = ["lost", "won"];
     private static readonly string[] _roundKeys = ["1", "2", "3", "5", "10"];
+    private static readonly string[] _shownRoundKeys = ["1", "2", "4", "10"];
     private static readonly int[] _wonOnASite = [1000, 7000];
     private static readonly int[] _createdLater = [7000, 3000];
     private static readonly string[] _atTwoHundred = ["A", "B"];
@@ -143,6 +144,25 @@ public class TagQueryTests
             await Assert.That(fact.Cells[("A execute", "A")].Single().Sha256).IsEqualTo(_shaC);
             await Assert.That(any.Cells[("A execute", "T")].Count).IsEqualTo(1)
                 .Because("the same value in both namespaces is one value under Any");
+        }
+    }
+
+    [Test]
+    public async Task ShownRound_IsWhatTheRoundFilterAndTheRoundAxisRead_WhileRefsKeepTheRoundNumber()
+    {
+        // Demo A opened with a knife round, so its round n is match round n - 1.
+        Func<TagDocument, int, int> shown = (doc, round) => doc.Demo.Sha256 == _shaA && round > 1 ? round - 1 : round;
+        TagSlice second = new(null, null, [], new HashSet<int> { 2 }, null, null, ShownRound: shown);
+
+        IReadOnlyList<TagInstanceRef> found = TagQuery.Find(Fixture(), second);
+        TagPivot pivot = TagQuery.Pivot(Fixture(), TagSlice.Everything with { ShownRound = shown },
+            new PivotAxis.Round(), new PivotAxis.Code());
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(found.Count).IsEqualTo(3).Because("A's round 3, B's round 2 and C's round 2");
+            await Assert.That(found.Single(r => r.Sha256 == _shaA).Round).IsEqualTo(3);
+            await Assert.That(pivot.RowKeys).IsEquivalentTo(_shownRoundKeys, CollectionOrdering.Matching);
         }
     }
 

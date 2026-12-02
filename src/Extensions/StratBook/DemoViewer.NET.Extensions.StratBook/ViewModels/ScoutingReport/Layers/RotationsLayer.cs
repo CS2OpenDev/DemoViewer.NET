@@ -100,7 +100,8 @@ public sealed class RotationsLayer() : ScoutingLayerBase("rotations", "Rotations
         ScoutingInspectorRow fake = await FakeRow(context, set, rounds, areas, cancellationToken).ConfigureAwait(false);
         return Compose(context.Prefix, rotations,
             ScoutingPlayerColors.Lookup(context.Data.Sources.Teams, context.TeamId),
-            ScoutingPlayerColors.Names(context.Data.Sources.Teams, context.TeamId), fake);
+            ScoutingPlayerColors.Names(context.Data.Sources.Teams, context.TeamId), fake,
+            context.Data.Sources.RoundFacts);
     }
 
     /// <summary>The layer for one scope's rotations: the read, the per-site and first-rotator rows, and the marks.</summary>
@@ -109,9 +110,10 @@ public sealed class RotationsLayer() : ScoutingLayerBase("rotations", "Rotations
     /// <param name="colors">The roster's colours by SteamID64 and by name.</param>
     /// <param name="names">The roster's names by SteamID64 (<see cref="ScoutingPlayerColors.Names" />).</param>
     /// <param name="fake">The fake row, appended last; null leaves it out.</param>
+    /// <param name="roundFacts">Shows each round by its scoreboard number; null shows the round number.</param>
     public static ScoutingLayerResult Compose(string prefix, IReadOnlyList<SetupRotation> rotations,
         IReadOnlyDictionary<string, ScoutingColor> colors, IReadOnlyDictionary<string, string> names,
-        ScoutingInspectorRow? fake = null)
+        ScoutingInspectorRow? fake = null, IRoundFacts? roundFacts = null)
     {
         ArgumentNullException.ThrowIfNull(rotations);
         ArgumentNullException.ThrowIfNull(colors);
@@ -182,7 +184,7 @@ public sealed class RotationsLayer() : ScoutingLayerBase("rotations", "Rotations
         {
             CountLabel = Plural(trails, "rotation"),
             Reads = [new ScoutingRead(read, Suggested: median is not null)],
-            Marks = Marks(rotations, colors),
+            Marks = Marks(rotations, colors, roundFacts),
             Legend =
             [
                 new ScoutingLegendEntry(new ScoutingSwatch(ScoutingMarkShape.Ring, ScoutingColor.Neutral),
@@ -196,9 +198,11 @@ public sealed class RotationsLayer() : ScoutingLayerBase("rotations", "Rotations
 
     // One rotation: who, from where to which site, how long after contact, the round to watch; clicking draws the
     // trail bold over the rest.
-    private static ScoutingMarkInfo TrailInfo(SetupRotation rotation, RotationTrail trail, ScoutingColor color)
+    private static ScoutingMarkInfo TrailInfo(SetupRotation rotation, RotationTrail trail, ScoutingColor color,
+        IRoundFacts? roundFacts)
     {
         SetupHeatmapRound round = rotation.Round;
+        int shown = roundFacts.ShownRound(round.DemoPath, round.RoundNumber);
         string from = trail.Start.Sample.Place is { } a ? SetupsDerivation.PlaceLabel(a) : "an unnamed spot";
         List<ScoutingInspectorRow> rows =
         [
@@ -214,7 +218,7 @@ public sealed class RotationsLayer() : ScoutingLayerBase("rotations", "Rotations
             new()
             {
                 Label = "Watch the round",
-                Value = $"round {round.RoundNumber}",
+                Value = $"round {shown}",
                 StarText = "watch round",
                 Rounds = [new TendencyRound(round.DemoPath, round.Sha256, round.RoundNumber, round.FreezeEndTick,
                     round.ClipEndTick, round.TickRate)],
@@ -223,7 +227,7 @@ public sealed class RotationsLayer() : ScoutingLayerBase("rotations", "Rotations
                 FollowSteamId = ulong.TryParse(trail.Key, out ulong id) ? id : null
             }
         ];
-        return new ScoutingMarkInfo($"{trail.Name} · round {round.RoundNumber}", rows)
+        return new ScoutingMarkInfo($"{trail.Name} · round {shown}", rows)
         {
             Hint = "draw this rotation bold",
             Detail =
@@ -241,8 +245,9 @@ public sealed class RotationsLayer() : ScoutingLayerBase("rotations", "Rotations
     /// </summary>
     /// <param name="rotations">The rotations.</param>
     /// <param name="colors">The roster's colours by SteamID64 and by name.</param>
+    /// <param name="roundFacts">Shows each round by its scoreboard number; null shows the round number.</param>
     public static IReadOnlyList<ScoutingMapMark> Marks(IReadOnlyList<SetupRotation> rotations,
-        IReadOnlyDictionary<string, ScoutingColor> colors)
+        IReadOnlyDictionary<string, ScoutingColor> colors, IRoundFacts? roundFacts = null)
     {
         ArgumentNullException.ThrowIfNull(rotations);
         ArgumentNullException.ThrowIfNull(colors);
@@ -252,7 +257,7 @@ public sealed class RotationsLayer() : ScoutingLayerBase("rotations", "Rotations
         {
             foreach (RotationTrail trail in rotation.Trails)
             {
-                infos[trail] = TrailInfo(rotation, trail, ColorOf(trail.Key, trail.Name, colors));
+                infos[trail] = TrailInfo(rotation, trail, ColorOf(trail.Key, trail.Name, colors), roundFacts);
             }
         }
 

@@ -6,6 +6,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using DemoViewer.NET.Modules.Library;
 using DemoViewer.NET.Services.DemoCache;
+using DemoViewer.NET.Services.Facts;
 using DemoViewer.NET.Services.Players;
 
 #endregion
@@ -254,7 +255,7 @@ public sealed partial class PlayerHighlightItem : ObservableObject
         MapText = DemoEntry.PrettifyMap(match.Row.Map);
         DateText = HistoryRowItem.DateOf(match);
         RoundText = highlight.RoundNumber > 0
-            ? string.Create(CultureInfo.InvariantCulture, $"R{highlight.RoundNumber}")
+            ? string.Create(CultureInfo.InvariantCulture, $"R{match.Row.MatchRounds.ShownRound(highlight.RoundNumber)}")
             : "";
         KindText = highlight.Kind;
         ScoreText = highlight.Score.ToString(CultureInfo.InvariantCulture);
