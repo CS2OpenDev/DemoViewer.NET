@@ -1,1 +1,7 @@
 #nullable enable
+DemoViewer.NET.Playback2D.MarkerSmoother.AdvanceAt(System.Collections.Generic.IReadOnlyList<DemoViewer.NET.Playback2D.PlayerMarker>! markers, double dt, bool isDiscontinuity, int tick) -> bool
+DemoViewer.NET.Playback2D.MarkerSmoother.Mode.get -> DemoViewer.NET.Playback2D.MarkerSmoothing
+DemoViewer.NET.Playback2D.MarkerSmoother.Mode.set -> void
+DemoViewer.NET.Playback2D.MarkerSmoothing
+DemoViewer.NET.Playback2D.MarkerSmoothing.Exponential = 0 -> DemoViewer.NET.Playback2D.MarkerSmoothing
+DemoViewer.NET.Playback2D.MarkerSmoothing.Interpolate = 1 -> DemoViewer.NET.Playback2D.MarkerSmoothing

@@ -109,6 +109,7 @@ public class ArchitectureTests
         "DemoViewer.NET.Playback2D.Levels.StackedLayout",
         "DemoViewer.NET.Playback2D.MapRadarImage",
         "DemoViewer.NET.Playback2D.MarkerSmoother",
+        "DemoViewer.NET.Playback2D.MarkerSmoothing",
         "DemoViewer.NET.Playback2D.Overlay.OverlayDocument",
         "DemoViewer.NET.Playback2D.Overlay.OverlayPoint",
         "DemoViewer.NET.Playback2D.PlayerMarker",

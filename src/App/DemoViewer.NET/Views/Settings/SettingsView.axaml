@@ -653,6 +653,20 @@
                                                       IsChecked="{Binding BackgroundProcessingEnabled, Mode=TwoWay}" />
                                     </Grid>
 
+                                    <Grid ColumnDefinitions="*,Auto">
+                                        <StackPanel Grid.Column="0" Spacing="1">
+                                            <TextBlock Text="Pause while a demo plays"
+                                                       Foreground="{DynamicResource TextValue}" FontSize="12" />
+                                            <TextBlock
+                                                Text="Background parsing can make playback stutter. The demo already being processed finishes; the rest wait until you pause or stop."
+                                                Foreground="{DynamicResource TextDim}" FontSize="10"
+                                                TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <ToggleSwitch Grid.Column="1" VerticalAlignment="Center"
+                                                      OnContent="" OffContent=""
+                                                      IsChecked="{Binding PauseProcessingDuringPlayback, Mode=TwoWay}" />
+                                    </Grid>
+
                                     <Rectangle Classes="divider" Height="1" Margin="0,2" />
 
                                     <!-- Max demos in queue -->
@@ -1471,6 +1485,44 @@
                                             </StackPanel>
                                         </StackPanel>
                                     </Expander>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Classes="sectionHeader">
+                                <TextBlock Classes="sectionLabel" Text="PROFILING" />
+                            </Border>
+                            <Border Classes="card" Margin="12,10">
+                                <StackPanel Spacing="12">
+                                    <TextBlock Foreground="{DynamicResource TextDim}" FontSize="11" TextWrapping="Wrap"
+                                               Text="Measurements shown in the Diagnostics tab. Both apply immediately. Launching with CS2DEMOKIT_PROFILE=1 turns both on for that session, whatever is set here." />
+
+                                    <Grid ColumnDefinitions="*,Auto">
+                                        <StackPanel Grid.Column="0" Spacing="1">
+                                            <TextBlock Text="Profile parsing and analysis"
+                                                       Foreground="{DynamicResource TextValue}"
+                                                       FontSize="12" />
+                                            <TextBlock Text="Fills the Parse pipeline, Entity decode and evaluator panels. Reload the demo to capture its parse."
+                                                       Foreground="{DynamicResource TextDim}" FontSize="10"
+                                                       TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent=""
+                                                      OffContent=""
+                                                      IsChecked="{Binding DiagnosticsProfilingEnabled, Mode=TwoWay}" />
+                                    </Grid>
+
+                                    <Grid ColumnDefinitions="*,Auto">
+                                        <StackPanel Grid.Column="0" Spacing="1">
+                                            <TextBlock Text="Capture 2D playback timing"
+                                                       Foreground="{DynamicResource TextValue}"
+                                                       FontSize="12" />
+                                            <TextBlock Text="Records where each 2D frame's time goes, for the 2D playback panel. Off costs nothing."
+                                                       Foreground="{DynamicResource TextDim}" FontSize="10"
+                                                       TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent=""
+                                                      OffContent=""
+                                                      IsChecked="{Binding DiagnosticsCapturePlayback2D, Mode=TwoWay}" />
+                                    </Grid>
                                 </StackPanel>
                             </Border>
                         </StackPanel>

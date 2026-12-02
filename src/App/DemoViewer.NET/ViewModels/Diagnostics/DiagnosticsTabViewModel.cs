@@ -12,6 +12,7 @@ using CS2DemoKit.Analysis.Diagnostics;
 using CS2DemoKit.Parser;
 using CS2DemoKit.Parser.EntityTracking;
 using DemoViewer.NET.Diagnostics;
+using DemoViewer.NET.Playback2D.Pipeline.Benchmarking;
 using DemoViewer.NET.Services;
 using DemoViewer.NET.Services.Diagnostics;
 using DemoViewer.NET.ViewModels.Analysis;
@@ -141,6 +142,41 @@ public sealed partial class DiagnosticsTabViewModel : ObservableObject, IDisposa
     [ObservableProperty]
     private IReadOnlyList<KvpRow> _evaluatorTimelineRows = [];
 
+    // ── 2D playback capture (runtime-gated: PlaybackProfiling.Current) ────────
+
+    // The capture the panel shows. Kept after the toggle goes off, so a capture can still be read and
+    // saved once playback has stopped being measured.
+    private LivePlaybackCapture? _playbackCapture = PlaybackProfiling.Current;
+
+    /// <summary>
+    ///     Toggle for the live 2D playback capture. Starts on when the capture was armed at launch (the
+    ///     <c>CapturePlayback2D</c> setting or a profiling environment variable), and follows the setting
+    ///     when it changes.
+    /// </summary>
+    [ObservableProperty]
+    private bool _playbackCapturing = PlaybackProfiling.Current is not null;
+
+    // Set while the toggle follows an outside arm/disarm, so it does not arm a second capture.
+    private bool _syncingPlaybackCapture;
+
+    /// <summary>Status line under the 2D playback panel.</summary>
+    [ObservableProperty]
+    private string _playbackCaptureStatus = PlaybackProfiling.Current is not null
+        ? "Capturing since launch. Play the demo, then Refresh."
+        : "Capture off. Toggle on, play until the hitch or flash happens, then Refresh or Save.";
+
+    /// <summary>Timing and blank-frame summary rows.</summary>
+    [ObservableProperty]
+    private IReadOnlyList<KvpRow> _playbackSummaryRows = [];
+
+    /// <summary>The worst gaps between draws, with the work that ran inside each.</summary>
+    [ObservableProperty]
+    private IReadOnlyList<KvpRow> _playbackGapRows = [];
+
+    /// <summary>Per-layer advance and render times.</summary>
+    [ObservableProperty]
+    private IReadOnlyList<KvpRow> _playbackLayerRows = [];
+
     /// <summary>True once the hub has captured at least one row (drives the empty-state hint).</summary>
     [ObservableProperty]
     private bool _hasLogs;
@@ -218,6 +254,7 @@ public sealed partial class DiagnosticsTabViewModel : ObservableObject, IDisposa
         _frames = frames;
         _telemetry = telemetry;
         _telemetry.RowsAppended += OnTelemetryRowsAppended;
+        PlaybackProfiling.Changed += OnPlaybackProfilingChanged;
         RebuildLogView();
 
         // Refresh the always-on + compile-gated rows whenever an evaluation finishes, so post-run
@@ -257,6 +294,7 @@ public sealed partial class DiagnosticsTabViewModel : ObservableObject, IDisposa
         DetachRuntimeListeners();
         DetachCsvgTelemetryListeners();
         _telemetry.RowsAppended -= OnTelemetryRowsAppended;
+        PlaybackProfiling.Changed -= OnPlaybackProfilingChanged;
     }
 
     // ── Refresh ────────────────────────────────────────────────────────────────
@@ -271,6 +309,7 @@ public sealed partial class DiagnosticsTabViewModel : ObservableObject, IDisposa
         RefreshEntityProfiling();
         RebuildEvaluatorRows();
         RebuildCsvgTelemetryRows();
+        RebuildPlaybackRows();
         // Avalonia caches CanExecute and only re-queries on CanExecuteChanged, so the re-run button
         // would stay disabled forever after a demo loads without a poke here. Refresh() fires on
         // tab activation and on each "evaluation completed" signal, both of which can flip LastEvaluatedDemo.
@@ -683,6 +722,165 @@ public sealed partial class DiagnosticsTabViewModel : ObservableObject, IDisposa
     /// <summary>Snapshots the CSVG capture buffers into the bound rows (Refresh button + tab activation).</summary>
     [RelayCommand]
     private void RefreshCsvgTelemetry() => RebuildCsvgTelemetryRows();
+
+    // ── 2D playback capture ────────────────────────────────────────────────────
+
+    // The Settings switch arms and disarms the same capture; follow it without arming a second one.
+    private void OnPlaybackProfilingChanged()
+    {
+        LivePlaybackCapture? current = PlaybackProfiling.Current;
+        if (current is not null)
+        {
+            _playbackCapture = current;
+        }
+
+        _syncingPlaybackCapture = true;
+        try
+        {
+            PlaybackCapturing = current is not null;
+        }
+        finally
+        {
+            _syncingPlaybackCapture = false;
+        }
+    }
+
+    partial void OnPlaybackCapturingChanged(bool value)
+    {
+        if (_syncingPlaybackCapture)
+        {
+            PlaybackCaptureStatus = value
+                ? "Capturing (turned on in Settings). Play the demo, then Refresh or Save."
+                : "Capture stopped in Settings. The last capture is still shown and can be saved.";
+            RebuildPlaybackRows();
+            return;
+        }
+
+        if (value)
+        {
+            _playbackCapture = PlaybackProfiling.Start();
+            PlaybackCaptureStatus = "Capturing. Play the demo until the hitch or flash happens, then Refresh or Save.";
+        }
+        else
+        {
+            PlaybackProfiling.Stop();
+            PlaybackCaptureStatus = _playbackCapture is null
+                ? "Capture off. Toggle on, play until the hitch or flash happens, then Refresh or Save."
+                : "Capture stopped. The last capture is still shown and can be saved.";
+        }
+
+        RebuildPlaybackRows();
+    }
+
+    /// <summary>Re-reads the capture into the bound rows.</summary>
+    [RelayCommand]
+    private void RefreshPlaybackCapture() => RebuildPlaybackRows();
+
+    /// <summary>
+    ///     Writes the capture's text report and CSV timeline to the logs folder, side by side, and puts
+    ///     the path in the status line.
+    /// </summary>
+    [RelayCommand]
+    private void SavePlaybackCapture()
+    {
+        if (_playbackCapture is null)
+        {
+            PlaybackCaptureStatus = "Nothing captured yet. Toggle capture on and play first.";
+            return;
+        }
+
+        if (AppPaths.LogsDir is not { } dir)
+        {
+            PlaybackCaptureStatus = "Saving needs a filesystem; not available in the browser.";
+            return;
+        }
+
+        try
+        {
+            LivePlaybackReport report = _playbackCapture.Snapshot();
+            Directory.CreateDirectory(dir);
+            string stem = Path.Combine(dir,
+                "playback2d-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture));
+            File.WriteAllText(stem + ".txt", report.ToText());
+            File.WriteAllText(stem + ".csv", report.ToCsv());
+            PlaybackCaptureStatus = $"Saved {stem}.txt and .csv";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            PlaybackCaptureStatus = "Save failed: " + ex.Message;
+        }
+    }
+
+    private void RebuildPlaybackRows()
+    {
+        if (_playbackCapture is null)
+        {
+            PlaybackSummaryRows = [Row("capture", "—")];
+            PlaybackGapRows = [];
+            PlaybackLayerRows = [];
+            return;
+        }
+
+        LivePlaybackReport r = _playbackCapture.Snapshot();
+        if (r.Renders == 0)
+        {
+            PlaybackSummaryRows = [Row("capture", "(no 2D frames drawn yet: open the 2D Playback tab and play)")];
+            PlaybackGapRows = [];
+            PlaybackLayerRows = [];
+            return;
+        }
+
+        CultureInfo c = CultureInfo.InvariantCulture;
+        PlaybackSummaryRows =
+        [
+            Row("window", string.Create(c, $"{r.DurationSeconds:F1} s · {r.Renders:N0} draws · {r.Submissions:N0} submissions")),
+            Row("draw interval", Stats(r.RenderInterval)),
+            Indent("hitches", string.Create(c, $"{r.Gaps.Count} over {r.HitchThresholdMs:F1} ms"), 1),
+            Row("play-loop decode", Stats(r.PlayStepTimes)),
+            Indent("ticks stepped", string.Create(c, $"{r.TicksStepped:N0} · at most {r.MaxTicksPerStep} per fire · catch-up cap hit {r.CatchUpCapHits}x"), 1),
+            Row("frame build (VM)", Stats(r.PushTimes)),
+            Row("host advance (UI)", Stats(r.SubmitTimes)),
+            Row("draw (render thread)", Stats(r.RenderTimes)),
+            Row("submit-to-draw lag", Stats(r.RenderLag)),
+            Row("GC in window", string.Create(c, $"gen0 {r.Gen0} · gen1 {r.Gen1} · gen2 {r.Gen2}")),
+            Row("blank-frame suspects", ""),
+            Indent("empty frame submitted", Count(r.EmptyFrameSubmits), 1),
+            Indent("submitted with no panes", Count(r.NoPaneSubmits), 1),
+            Indent("markers dropped to zero", Count(r.MarkersDroppedToZero), 1),
+            Indent("draw with no canvas lease", Count(r.LeaseFailures), 1),
+            Indent("draw with no pane or layer", Count(r.EmptyDraws), 1),
+            Indent("drawn after a newer advance", string.Create(c, $"{r.DrawnAfterNewerAdvance:N0} (at most {r.MaxAdvancesAhead} ahead)"), 1),
+            Indent("bitmap fallback draws", Count(r.CpuFallbackDraws), 1),
+            Indent("submissions never drawn", Count(r.SubmissionsNeverDrawn), 1)
+        ];
+
+        List<KvpRow> gaps = [];
+        for (int i = 0; i < Math.Min(15, r.Gaps.Count); i++)
+        {
+            LiveGap g = r.Gaps[i];
+            gaps.Add(Row(
+                string.Create(c, $"{g.AtSeconds:F3} s · tick {g.Tick}"),
+                string.Create(c,
+                    $"{g.GapMs:F1} ms = decode {g.PlayStepMs:F1} ({g.TicksStepped} ticks) + build {g.PushMs:F1} + advance {g.SubmitMs:F1} + draw {g.RenderMs:F1} + other {g.UnaccountedMs:F1}; gc {g.Gen0}/{g.Gen1}/{g.Gen2}")));
+        }
+
+        PlaybackGapRows = gaps.Count > 0 ? gaps : [Row("gaps", "(none over the hitch threshold)")];
+
+        List<KvpRow> layers = [];
+        foreach (PerfRow row in r.Layers.Layers)
+        {
+            string hit = row.CacheHitRate is { } rate ? " · cache " + (rate * 100).ToString("F0", c) + "%" : "";
+            layers.Add(Row(row.Label,
+                string.Create(c, $"p50 {row.Times.P50Ms:F3} · p99 {row.Times.P99Ms:F3} · max {row.Times.MaxMs:F3} ms{hit}")));
+        }
+
+        PlaybackLayerRows = layers;
+
+        static string Stats(FrameTimeStats s) => string.Create(CultureInfo.InvariantCulture,
+            $"p50 {s.P50Ms:F2} · p95 {s.P95Ms:F2} · p99 {s.P99Ms:F2} · max {s.MaxMs:F2} ms");
+
+        static string Count(int n) => n.ToString("N0", CultureInfo.InvariantCulture);
+    }
 
     private void RebuildCsvgTelemetryRows()
     {

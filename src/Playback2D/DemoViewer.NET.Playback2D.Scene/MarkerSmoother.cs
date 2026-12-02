@@ -17,6 +17,24 @@ public interface ISmoothedPositionSource
     bool TryGetSmoothed(int slot, out float x, out float y);
 }
 
+/// <summary>How <see cref="MarkerSmoother" /> moves a dot between samples.</summary>
+[PublicAPI]
+public enum MarkerSmoothing
+{
+    /// <summary>
+    ///     Exponential chase at <see cref="MarkerSmoother.LerpResponse" />. What every golden, the export and
+    ///     the determinism gate were captured against.
+    /// </summary>
+    Exponential,
+
+    /// <summary>
+    ///     Draws the sampled path a couple of ticks behind the newest sample, on a clock that runs at the
+    ///     measured sample rate. For live playback: the dot moves at the player's own steady speed however
+    ///     unevenly the samples arrive, and trails by about 30 ms at 1× instead of the chase's ~60 ms.
+    /// </summary>
+    Interpolate
+}
+
 /// <summary>
 ///     Per-slot smoothed draw positions, chased toward the latest sampled marker position once per
 ///     rendered frame so markers glide between discrete pushes instead of stepping. Port of
@@ -41,8 +59,12 @@ public sealed class MarkerSmoother : ISmoothedPositionSource
     public const float SettleEpsilonSq = 0.5f * 0.5f;
 
     private readonly HashSet<int> _liveSlots = new(16);
+    private readonly MarkerPlayout _playout = new();
     private readonly List<int> _pruneScratch = new(8);
     private readonly Dictionary<int, (float X, float Y)> _smoothed = new(16);
+
+    /// <summary>The smoothing model. <see cref="MarkerSmoothing.Exponential" /> unless an owner opts in.</summary>
+    public MarkerSmoothing Mode { get; set; } = MarkerSmoothing.Exponential;
 
     /// <summary>How many slots are currently tracked.</summary>
     public int Count => _smoothed.Count;
@@ -104,9 +126,36 @@ public sealed class MarkerSmoother : ISmoothedPositionSource
     /// <param name="dt">Seconds since the previous rendered frame.</param>
     /// <param name="isDiscontinuity">True after a seek: snap everything rather than glide across the map.</param>
     /// <returns>True while any marker is still gliding.</returns>
-    public bool Advance(IReadOnlyList<PlayerMarker> markers, double dt, bool isDiscontinuity = false)
+    public bool Advance(IReadOnlyList<PlayerMarker> markers, double dt, bool isDiscontinuity = false) =>
+        AdvanceAt(markers, dt, isDiscontinuity, -1);
+
+    /// <summary>
+    ///     The smoothing step, with the tick the markers were sampled at. Only
+    ///     <see cref="MarkerSmoothing.Interpolate" /> reads the tick; see <see cref="Advance" /> for the rules.
+    /// </summary>
+    /// <param name="markers">The frame's markers.</param>
+    /// <param name="dt">Seconds since the previous rendered frame.</param>
+    /// <param name="isDiscontinuity">True after a seek: snap everything rather than glide across the map.</param>
+    /// <param name="tick">The tick the markers were sampled at, or negative when unknown.</param>
+    /// <returns>True while any marker is still gliding.</returns>
+    public bool AdvanceAt(IReadOnlyList<PlayerMarker> markers, double dt, bool isDiscontinuity, int tick)
     {
         ArgumentNullException.ThrowIfNull(markers);
+
+        if (Mode == MarkerSmoothing.Interpolate)
+        {
+            _liveSlots.Clear();
+            for (int i = 0; i < markers.Count; i++)
+            {
+                _liveSlots.Add(markers[i].Slot);
+            }
+
+            bool gliding = _playout.Advance(markers, dt, isDiscontinuity, tick, LevelCrossings, SnapDistanceSq,
+                _smoothed);
+            Prune();
+            AnyMoving = gliding;
+            return gliding;
+        }
 
         float t = (float)(1 - Math.Exp(-LerpResponse * dt));
         bool anyMoving = false;
@@ -151,33 +200,41 @@ public sealed class MarkerSmoother : ISmoothedPositionSource
             anyMoving = true;
         }
 
-        // Prune slots that left (disconnect / never re-emitted) so a re-join does not glide from a
-        // stale spot. Guarded on the count so the common frame never enumerates the keys.
-        if (_smoothed.Count != _liveSlots.Count)
-        {
-            _pruneScratch.Clear();
-            foreach (int slot in _smoothed.Keys)
-            {
-                if (!_liveSlots.Contains(slot))
-                {
-                    _pruneScratch.Add(slot);
-                }
-            }
+        Prune();
+        AnyMoving = anyMoving;
+        return anyMoving;
+    }
 
-            for (int i = 0; i < _pruneScratch.Count; i++)
+    // Prune slots that left (disconnect / never re-emitted) so a re-join does not glide from a stale
+    // spot. Guarded on the count so the common frame never enumerates the keys.
+    private void Prune()
+    {
+        if (_smoothed.Count == _liveSlots.Count)
+        {
+            return;
+        }
+
+        _pruneScratch.Clear();
+        foreach (int slot in _smoothed.Keys)
+        {
+            if (!_liveSlots.Contains(slot))
             {
-                _smoothed.Remove(_pruneScratch[i]);
+                _pruneScratch.Add(slot);
             }
         }
 
-        AnyMoving = anyMoving;
-        return anyMoving;
+        for (int i = 0; i < _pruneScratch.Count; i++)
+        {
+            _smoothed.Remove(_pruneScratch[i]);
+            _playout.Remove(_pruneScratch[i]);
+        }
     }
 
     /// <summary>Forgets every tracked slot. For a demo swap or a detach.</summary>
     public void Clear()
     {
         _smoothed.Clear();
+        _playout.Clear();
         AnyMoving = false;
     }
 }

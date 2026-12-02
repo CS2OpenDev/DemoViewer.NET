@@ -1,10 +1,13 @@
 #region
 
+using System.Diagnostics;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using CS2DemoKit.Parser;
 using CS2DemoKit.Parser.EntityTracking;
+using DemoViewer.NET.Diagnostics;
+using DemoViewer.NET.Playback2D.Pipeline.Benchmarking;
 
 #endregion
 
@@ -61,9 +64,13 @@ public sealed partial class PlaybackController : ObservableObject, IDisposable
     [ObservableProperty]
     private int _currentTick;
 
-    // Fractional-frame accumulator so Speed handles both <1× and >1× uniformly: each timer tick adds
-    // Speed, the integer part is how many frames to step this tick, the fraction carries forward.
-    private double _frameAccumulator;
+    // Wall-clock pacing anchor: playback is due at _anchorFrame + elapsed × TickRate × Speed. The timer
+    // only decides WHEN to look; how far to step comes from the clock. A DispatcherTimer asked for 15.6 ms
+    // on Windows fires at ~55 Hz with a ~30 ms gap on roughly one fire in seven, so stepping a fixed count
+    // per fire played at ~87% speed and hitched several times a second.
+    private int _anchorFrame;
+
+    private long _anchorTimestamp;
 
     [ObservableProperty]
     private bool _isPlaying;
@@ -193,7 +200,26 @@ public sealed partial class PlaybackController : ObservableObject, IDisposable
         if (_timer is not null)
         {
             _timer.Interval = TimerInterval();
+            Reanchor(); // the time already played was at the old speed
         }
+    }
+
+    /// <summary>
+    ///     The play loop's clock, as <see cref="Stopwatch" /> timestamps. A seam so a test can drive the
+    ///     pacing with a fake clock instead of a real wait.
+    /// </summary>
+    internal Func<long> Clock { get; set; } = Stopwatch.GetTimestamp;
+
+    /// <summary>
+    ///     The most frames one timer fire may step before the loop gives up catching up and re-anchors.
+    ///     A stall longer than this (a GC, a window drag) costs that time instead of a burst of motion.
+    /// </summary>
+    internal int MaxCatchUpFrames => Math.Max(1, (int)Math.Ceiling(TickRate * Speed / 4));
+
+    private void Reanchor()
+    {
+        _anchorFrame = CurrentFrameIndex;
+        _anchorTimestamp = Clock();
     }
 
     /// <summary>
@@ -424,7 +450,7 @@ public sealed partial class PlaybackController : ObservableObject, IDisposable
         }
 
         IsPlaying = true;
-        _frameAccumulator = 0;
+        Reanchor();
         _timer = new DispatcherTimer { Interval = TimerInterval() };
         _timer.Tick += OnTimerTick;
         _timer.Start();
@@ -496,16 +522,15 @@ public sealed partial class PlaybackController : ObservableObject, IDisposable
         }
 
         _advancePending = false;
-        _frameAccumulator = 0;
     }
 
-    // DispatcherTimer interval. The timer fires at a FIXED rate (the demo tick rate); the play loop scales
-    // playback by stepping Speed frames per fire (OnTimerTick: _frameAccumulator += Speed). Speed must scale
-    // exactly ONE of those two factors. Pacing the timer at TickRate×Speed AS WELL as stepping ~Speed frames
+    // DispatcherTimer interval. The timer fires at a FIXED rate (the demo tick rate) and only samples the
+    // clock; the step comes from elapsed × TickRate × Speed (OnTimerTick). Speed must scale exactly ONE of
+    // those two factors. Pacing the timer at TickRate×Speed AS WELL as stepping ~Speed frames
     // per fire double-applied Speed: playback ran at TickRate×Speed² (0.5× was quarter-speed, 2× quadruple;
-    // only 1× was correct). Fixed timer + Speed-scaled step ⇒ frames/sec linear in Speed. WASM cap:
-    // browser threads are constrained, so cap the timer rate (on a capped browser thread the frame rate is
-    // then thread-limited, a separate, pre-existing constraint, not this Speed bug).
+    // only 1× was correct). Fixed timer + clock-scaled step ⇒ frames/sec linear in Speed. WASM cap:
+    // browser threads are constrained, so cap the timer rate; the clock still sets the step, so a capped
+    // timer steps two frames a fire instead of playing at half speed.
     private TimeSpan TimerInterval()
     {
         double cap = OperatingSystem.IsBrowser() ? 32.0 : 1000.0;
@@ -514,11 +539,13 @@ public sealed partial class PlaybackController : ObservableObject, IDisposable
     }
 
     /// <summary>
-    ///     Test seam (cadence-invariant gate): the play loop's effective playback rate in frames/second =
-    ///     (timer fires/sec) × (frames stepped per fire) = (1000 / intervalMs) × <see cref="Speed" />. Must be
-    ///     LINEAR in Speed: the historical bug paced the timer at TickRate×Speed too, making it quadratic.
+    ///     Test seam (cadence-invariant gate): the play loop's playback rate in frames/second, which the
+    ///     clock sets to TickRate × <see cref="Speed" /> whatever the timer's own rate. Must be LINEAR in
+    ///     Speed: the historical bug paced the timer at TickRate×Speed too, making it quadratic.
     /// </summary>
-    internal double EffectiveFramesPerSecond() => 1000.0 / TimerInterval().TotalMilliseconds * Speed;
+
+    /// <summary>Test seam: one timer fire, at whatever <see cref="Clock" /> says now.</summary>
+    internal void PumpTimer() => OnTimerTick(null, EventArgs.Empty);
 
     private void OnTimerTick(object? sender, EventArgs e)
     {
@@ -532,19 +559,25 @@ public sealed partial class PlaybackController : ObservableObject, IDisposable
         // mismatched / null instance. Cheap int compare; the loop resumes once the seek publishes.
         if (AuthoritativeTracker is not { } tracker || tracker.CurrentFrameIndex != CurrentFrameIndex)
         {
+            // The wait is not playback time: resume from here once the seek lands, not with a burst.
+            Reanchor();
             return;
         }
 
-        // Speed accumulator: integer part = frames to step this tick; fraction
-        // carries forward. Handles <1× and >1× uniformly. We never skip DECODING a frame, only
-        // NOTIFYING about intermediate ones (the coalesced push below).
-        _frameAccumulator += Speed;
-        int stepCount = (int)_frameAccumulator;
-        _frameAccumulator -= stepCount;
-        if (stepCount <= 0)
+        // How far the clock says playback should be. We never skip DECODING a frame, only NOTIFYING
+        // about intermediate ones (the coalesced push below).
+        double elapsed = Stopwatch.GetElapsedTime(_anchorTimestamp, Clock()).TotalSeconds;
+        long due = _anchorFrame + (long)Math.Floor(elapsed * TickRate * Speed);
+        long behind = due - CurrentFrameIndex;
+        if (behind <= 0)
         {
             return;
         }
+
+        int stepCount = (int)Math.Min(behind, MaxCatchUpFrames);
+        bool gaveUp = behind > stepCount;
+        LivePlaybackCapture? capture = PlaybackProfiling.Current;
+        long captureStart = capture?.Now() ?? 0;
 
         int stepped = 0;
         for (int k = 0; k < stepCount; k++)
@@ -559,6 +592,13 @@ public sealed partial class PlaybackController : ObservableObject, IDisposable
             CurrentFrameIndex = next;
             CurrentTick = f[next].ServerTick;
             stepped++;
+        }
+
+        capture?.PlayStep(captureStart, CurrentFrameIndex, CurrentTick, stepped, behind, gaveUp);
+
+        if (gaveUp)
+        {
+            Reanchor();
         }
 
         if (stepped > 0)

@@ -79,6 +79,32 @@ public sealed class MapSpace
     public event Action? LevelSetChanged;
 
     /// <summary>
+    ///     A copy of the current level set that later rebuilds do not touch, for a reader that runs after
+    ///     the owner has moved on.
+    ///     <para>
+    ///         The on-screen draw is that reader. Avalonia draws a submission on its render thread after
+    ///         the UI thread has already advanced the next one, and <see cref="Rebuild" /> works in place.
+    ///         A draw that read this live space would mix the level count and bands of the next advance
+    ///         with the pane layout captured for its own: a single pane would suddenly filter by floor,
+    ///         and every player would vanish for a frame. The copy shares the <see cref="MapLevel" />
+    ///         instances, whose bands never change after they are built.
+    ///     </para>
+    /// </summary>
+    internal MapSpace Snapshot()
+    {
+        MapSpace copy = new()
+        {
+            MapName = MapName,
+            RadarBinding = RadarBinding,
+            LastChange = LastChange,
+            Version = Version,
+            _namedFor = _namedFor
+        };
+        copy._levels.AddRange(_levels);
+        return copy;
+    }
+
+    /// <summary>
     ///     Quantizes a world Z to the id grid. <b>Half-up, not banker's</b>: CS2 maps sit at negative Z
     ///     routinely, and <c>Math.Round</c>'s round-half-to-even would make the rule asymmetric about
     ///     zero: a silent identity change at exactly the boundary values.

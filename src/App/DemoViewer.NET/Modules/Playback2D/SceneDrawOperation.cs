@@ -5,6 +5,8 @@ using Avalonia.Media;
 using Avalonia.Rendering.SceneGraph;
 using Avalonia.Skia;
 using DemoViewer.NET.Playback2D.Compositing;
+using DemoViewer.NET.Playback2D.Pipeline.Benchmarking;
+using DemoViewer.NET.Playback2D.Pipeline.Layers;
 using SkiaSharp;
 
 #endregion
@@ -29,6 +31,8 @@ namespace DemoViewer.NET.Modules.Playback2D;
 /// </summary>
 internal sealed class SceneDrawOperation : ICustomDrawOperation
 {
+    private readonly LivePlaybackCapture? _capture;
+    private readonly MarkerLayer? _markers;
     private readonly SceneCompositor _compositor;
     private readonly SceneRenderGate _gate;
     private readonly Action _onLeaseUnavailable;
@@ -40,9 +44,14 @@ internal sealed class SceneDrawOperation : ICustomDrawOperation
     /// <param name="gate">The host's render gate.</param>
     /// <param name="submission">The immutable frame state.</param>
     /// <param name="onLeaseUnavailable">Invoked once when no Skia lease is obtainable.</param>
+    /// <param name="capture">The armed live playback capture, or null.</param>
+    /// <param name="markers">The markers layer, whose draw counts the capture records. Read only when capturing.</param>
     public SceneDrawOperation(Rect bounds, SceneCompositor compositor, SceneRenderGate gate,
-        in SceneSubmission submission, Action onLeaseUnavailable)
+        in SceneSubmission submission, Action onLeaseUnavailable, LivePlaybackCapture? capture,
+        MarkerLayer? markers)
     {
+        _capture = capture;
+        _markers = markers;
         Bounds = bounds;
         _compositor = compositor;
         _gate = gate;
@@ -73,12 +82,15 @@ internal sealed class SceneDrawOperation : ICustomDrawOperation
     public void Render(ImmediateDrawingContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
+        long captureStart = _capture?.Now() ?? 0;
 
         // The non-generic overload: ImmediateDrawingContext.TryGetFeature takes a Type here, not a
         // type argument.
         if (context.TryGetFeature(typeof(ISkiaSharpApiLeaseFeature)) is not ISkiaSharpApiLeaseFeature feature)
         {
             _onLeaseUnavailable();
+            _capture?.Render(captureStart, _submission.SubmissionId, _submission.Time.FrameIndex,
+                _submission.Time.Tick, 0, 0, true, false);
             return;
         }
 
@@ -93,7 +105,16 @@ internal sealed class SceneDrawOperation : ICustomDrawOperation
         {
             using (_gate.Enter())
             {
+                _markers?.ResetDrawCounts();
                 _compositor.Render(canvas, in _submission);
+                if (_capture is not null)
+                {
+                    SceneCompositorStats stats = _compositor.Stats;
+                    (int _, int placed, int onScreen) = _markers?.DrawCounts ?? (0, -1, -1);
+                    _capture.Render(captureStart, _submission.SubmissionId, _submission.Time.FrameIndex,
+                        _submission.Time.Tick, stats.PanesRendered, stats.LayersRendered, false, false, placed,
+                        onScreen);
+                }
             }
         }
         finally

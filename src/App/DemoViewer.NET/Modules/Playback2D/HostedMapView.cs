@@ -453,7 +453,9 @@ internal sealed class HostedMapView : Control, IMapViewBackend, IDisposable
             return;
         }
 
-        context.Custom(new SceneDrawOperation(bounds, _compositor, _gate, in submission, OnLeaseUnavailable));
+        // Not the playback viewport: the Diagnostics capture measures the 2D Playback tab only.
+        context.Custom(new SceneDrawOperation(bounds, _compositor, _gate, in submission, OnLeaseUnavailable,
+            capture: null, markers: null));
     }
 
     private void RestoreToolAfterPan()
