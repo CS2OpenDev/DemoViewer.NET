@@ -1,5 +1,6 @@
 #region
 
+using Avalonia.Threading;
 using DemoViewer.NET.Configuration;
 using DemoViewer.NET.Services;
 using DemoViewer.NET.Services.DemoProcessing;
@@ -34,7 +35,10 @@ public class IdleQueueHoldTests
             await HeadlessSession.RunOnUi(async () =>
             {
                 using HeavyJobGate gate = new();
-                using DemoProcessingQueue queue = new(gate, a => a(), compactHeap: () => Task.CompletedTask);
+                // Changes posted to the UI thread, as in the app: an inline post ran the shell's status rows
+                // on the job's thread, racing the UI thread.
+                using DemoProcessingQueue queue = new(gate, a => Dispatcher.UIThread.Post(a),
+                    compactHeap: () => Task.CompletedTask);
                 MainViewModel vm = new(library: TestLibraries.Empty(), settings: monitor, heavyJobGate: gate,
                     processingQueue: queue);
                 await body(vm, queue, settings);
