@@ -3,6 +3,8 @@
 using System.Diagnostics;
 using CS2DemoKit.Parser;
 using CS2DemoKit.Parser.EntityTracking;
+using DemoViewer.NET.Diagnostics;
+using DemoViewer.NET.Playback2D.Pipeline.Benchmarking;
 using DemoViewer.NET.TestSupport;
 using DemoViewer.NET.ViewModels.Playback;
 
@@ -23,6 +25,8 @@ public class PlaybackPacingTests
     private const int TickRate = 64;
 
     private static readonly long TicksPerMs = Stopwatch.Frequency / 1000;
+
+    private static readonly double[] Speeds = [1.0, 0.5, 2.0, 0.25];
 
     [Test]
     public async Task AJitteryTimer_StillPlaysAtTheTickRate()
@@ -94,6 +98,54 @@ public class PlaybackPacingTests
             c.Speed = 2.0;
             PlayFor(c, clock, 250);
             await Assert.That(c.CurrentFrameIndex - atChange).IsEqualTo(32);
+        });
+    }
+
+    /// <summary>
+    ///     Frames per second is linear in Speed. A prior bug paced the timer at TickRate×Speed and also
+    ///     stepped ~Speed frames per fire, so it played at TickRate×Speed²: 0.5× at quarter speed, 2× at
+    ///     quadruple. Driven through the real loop, so a change that scales by Speed twice fails here.
+    /// </summary>
+    [Test]
+    public async Task PlaybackRate_IsLinearInSpeed()
+    {
+        await HeadlessSession.RunOnUi(async () =>
+        {
+            (PlaybackController c, FakeClock clock, _) = await Playing();
+            foreach (double speed in Speeds)
+            {
+                c.Speed = speed;
+                int before = c.CurrentFrameIndex;
+                PlayFor(c, clock, 1000);
+                double expected = TickRate * speed;
+                await Assert.That(Math.Abs(c.CurrentFrameIndex - before - expected)).IsLessThanOrEqualTo(1.0);
+            }
+        });
+    }
+
+    /// <summary>With the Diagnostics capture armed, every stepped tick lands on its timeline.</summary>
+    [Test]
+    public async Task AnArmedCapture_RecordsEveryStep()
+    {
+        await HeadlessSession.RunOnUi(async () =>
+        {
+            (PlaybackController c, FakeClock clock, int start) = await Playing();
+            LivePlaybackCapture capture = PlaybackProfiling.Start();
+            try
+            {
+                PlayFor(c, clock, 500);
+                clock.Advance(2000);
+                c.PumpTimer();
+            }
+            finally
+            {
+                PlaybackProfiling.Stop();
+            }
+
+            LivePlaybackReport report = capture.Snapshot();
+            await Assert.That(report.TicksStepped).IsEqualTo(c.CurrentFrameIndex - start);
+            await Assert.That(report.CatchUpCapHits).IsEqualTo(1);
+            await Assert.That(report.MaxTicksPerStep).IsEqualTo(c.MaxCatchUpFrames);
         });
     }
 

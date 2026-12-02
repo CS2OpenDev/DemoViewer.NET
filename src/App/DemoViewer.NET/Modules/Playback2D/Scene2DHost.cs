@@ -10,6 +10,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Threading;
+using DemoViewer.NET.Diagnostics;
 using DemoViewer.NET.Extensions;
 using DemoViewer.NET.Modules.Playback2D.Annotations;
 using DemoViewer.NET.Playback2D;
@@ -20,6 +21,7 @@ using DemoViewer.NET.Playback2D.Input;
 using DemoViewer.NET.Playback2D.Layers;
 using DemoViewer.NET.Playback2D.Levels;
 using DemoViewer.NET.Playback2D.Pipeline.Annotations;
+using DemoViewer.NET.Playback2D.Pipeline.Benchmarking;
 using DemoViewer.NET.Playback2D.Pipeline.Cameras;
 using DemoViewer.NET.Playback2D.Pipeline.Export;
 using DemoViewer.NET.Playback2D.Pipeline.Input;
@@ -58,6 +60,13 @@ public sealed class Scene2DHost : Control, IPlayback2DSurface, ILevelSurface, IA
     private readonly SceneRenderGate _gate = new();
     private readonly LevelSelection _levelSelection;
     private readonly MapSpaceFactory _levels = new();
+
+    // The level set each submission carries: a copy, re-taken only when the live space's version moves.
+    // See MapSpace.Snapshot for why a submission must never carry the live space itself.
+    private MapSpace? _levelsSnapshot;
+
+    // Whether the latest advance rebuilt the level set. Diagnostics: the live capture flags it.
+    private bool _levelsRebuilt;
     private readonly PaneSet _panes;
     private readonly SingleLayout _singleLayout = new();
     private readonly MarkerSmoother _smoother = new();
@@ -1057,20 +1066,36 @@ public sealed class Scene2DHost : Control, IPlayback2DSurface, ILevelSurface, IA
             return;
         }
 
+        // Read once per frame: the submission and the draw it schedules report to the same capture even
+        // if the Diagnostics toggle flips in between.
+        LivePlaybackCapture? capture = PlaybackProfiling.Current;
+        long captureStart = capture?.Now() ?? 0;
+
         SceneSubmission submission;
         using (_gate.Enter())
         {
+            // Inside the gate: the render thread reads the profiler while it draws.
+            if (!ReferenceEquals(_compositor.Profiler, capture))
+            {
+                _compositor.Profiler = capture;
+            }
+
             submission = AdvanceAndSubmit(bounds);
         }
 
+        capture?.Submit(captureStart, submission.SubmissionId, submission.Time.FrameIndex, submission.Time.Tick,
+            submission.Frame.Markers.Count, submission.Panes.Count,
+            ReferenceEquals(submission.Frame, Scene2DFrame.Empty), submission.Time.IsDiscontinuity,
+            _levelsRebuilt);
+
         if (LeaseUnavailable)
         {
-            RenderCpuFallback(context, bounds, in submission);
+            RenderCpuFallback(context, bounds, in submission, capture);
             return;
         }
 
         context.Custom(new SceneDrawOperation(bounds, _compositor, _gate, in submission,
-            OnLeaseUnavailable));
+            OnLeaseUnavailable, capture, capture is null ? null : _markerLayer));
     }
 
     // ── UI thread, inside the gate. The ONLY place scene state mutates. ───────────────────────────────
@@ -1096,7 +1121,8 @@ public sealed class Scene2DHost : Control, IPlayback2DSurface, ILevelSurface, IA
 
         SKSize host = new((float)bounds.Width, (float)bounds.Height);
 
-        if (_levels.Update(frame))
+        _levelsRebuilt = _levels.Update(frame);
+        if (_levelsRebuilt)
         {
             // A rebuilt level set invalidates every recorded picture: the bands moved, and a PerCamera
             // picture is keyed on a level id that may now describe a different Z range. The ink layer
@@ -1155,7 +1181,7 @@ public sealed class Scene2DHost : Control, IPlayback2DSurface, ILevelSurface, IA
             RenderPurpose.Interactive,
             new SKRect(0, 0, (float)bounds.Width, (float)bounds.Height),
             (float)(TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0),
-            _levels.Space);
+            LevelsSnapshot());
 
         // Published for the gate stress hook only. The op itself receives the submission by value at
         // construction; nothing on the render thread reads this field outside that test.
@@ -1167,14 +1193,28 @@ public sealed class Scene2DHost : Control, IPlayback2DSurface, ILevelSurface, IA
         return submission;
     }
 
+    private MapSpace LevelsSnapshot()
+    {
+        MapSpace live = _levels.Space;
+        if (_levelsSnapshot is null || _levelsSnapshot.Version != live.Version ||
+            !ReferenceEquals(_levelsSnapshot.MapName, live.MapName))
+        {
+            _levelsSnapshot = live.Snapshot();
+        }
+
+        return _levelsSnapshot;
+    }
+
     // ── The CPU fallback. ────────────────────────────────────────────────────────────────────────────
 
     // Renders into a cached WriteableBitmap on the UI thread and blits it. The SKSurface is created
     // DIRECTLY over the locked framebuffer, so there is no full-frame ReadPixels copy per frame. That
     // is also why CpuSurfaceProvider is not used here: that seam is for offscreen consumers that own
     // their own memory.
-    private void RenderCpuFallback(DrawingContext context, Rect bounds, in SceneSubmission submission)
+    private void RenderCpuFallback(DrawingContext context, Rect bounds, in SceneSubmission submission,
+        LivePlaybackCapture? capture)
     {
+        long captureStart = capture?.Now() ?? 0;
         double scaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
         int width = Math.Max(1, (int)Math.Ceiling(bounds.Width * scaling));
         int height = Math.Max(1, (int)Math.Ceiling(bounds.Height * scaling));
@@ -1197,7 +1237,16 @@ public sealed class Scene2DHost : Control, IPlayback2DSurface, ILevelSurface, IA
 
             using (_gate.Enter())
             {
+                _markerLayer.ResetDrawCounts();
                 _compositor.Render(canvas, in submission);
+                if (capture is not null)
+                {
+                    SceneCompositorStats stats = _compositor.Stats;
+                    (int _, int placed, int onScreen) = _markerLayer.DrawCounts;
+                    capture.Render(captureStart, submission.SubmissionId, submission.Time.FrameIndex,
+                        submission.Time.Tick, stats.PanesRendered, stats.LayersRendered, false, true, placed,
+                        onScreen);
+                }
             }
 
             surface.Flush();
@@ -1253,6 +1302,10 @@ public sealed class Scene2DHost : Control, IPlayback2DSurface, ILevelSurface, IA
             FrameHost.FrameUpdated -= OnFrameUpdated;
             FrameHost.ContributedLayersChanged -= OnContributedLayersChanged;
             FrameHost.ContributedRenderRequested -= RequestToolRender;
+            if (FrameHost is Playback2DTabViewModel previous && ReferenceEquals(previous.RenderGate, _gate))
+            {
+                previous.RenderGate = null;
+            }
         }
 
         CancelContributedGesture();
@@ -1261,6 +1314,13 @@ public sealed class Scene2DHost : Control, IPlayback2DSurface, ILevelSurface, IA
         {
             FrameHost.ContributedLayersChanged += OnContributedLayersChanged;
             FrameHost.ContributedRenderRequested += RequestToolRender;
+
+            // The tab rebuilds its pooled frame in place; it must do so under the gate this host draws
+            // under. See Playback2DTabViewModel.RenderGate.
+            if (FrameHost is Playback2DTabViewModel tab)
+            {
+                tab.RenderGate = _gate;
+            }
         }
 
         OnContributedLayersChanged();

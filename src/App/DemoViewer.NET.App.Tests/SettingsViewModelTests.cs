@@ -414,6 +414,46 @@ public class SettingsViewModelTests
         }
     }
 
+    // The two profiling switches: off by default, a toggle persists, and an external write (a hand edit
+    // of settings.json) reaches the toggle.
+    [Test]
+    public async Task ProfilingToggles_DefaultOff_PersistAndFollowExternalWrites()
+    {
+        string dir = NewTempDir();
+        try
+        {
+            await HeadlessSession.RunOnUi(async () =>
+            {
+                (SettingsViewModel vm, SettingsService svc, IFeatureGate _, ServiceProvider sp) = NewVm(dir);
+                await using (sp)
+                {
+                    await Assert.That(vm.DiagnosticsProfilingEnabled).IsFalse();
+                    await Assert.That(vm.DiagnosticsCapturePlayback2D).IsFalse();
+
+                    vm.DiagnosticsProfilingEnabled = true;
+                    vm.DiagnosticsCapturePlayback2D = true;
+                    DiagnosticsSettings saved = new SettingsService(dir).Current.Diagnostics;
+                    await Assert.That(saved.EnableProfiling).IsTrue();
+                    await Assert.That(saved.CapturePlayback2D).IsTrue();
+
+                    svc.Write(s =>
+                    {
+                        s.Diagnostics.EnableProfiling = false;
+                        s.Diagnostics.CapturePlayback2D = false;
+                    });
+                    await Assert.That(vm.DiagnosticsProfilingEnabled).IsFalse();
+                    await Assert.That(vm.DiagnosticsCapturePlayback2D).IsFalse();
+
+                    vm.Dispose();
+                }
+            });
+        }
+        finally
+        {
+            Cleanup(dir);
+        }
+    }
+
     // Automatic checks: on by default, a toggle persists, an external write reaches the toggle, and the
     // toggle shows on every desktop build (installed or not) but not on the browser.
     [Test]

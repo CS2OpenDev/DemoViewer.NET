@@ -60,6 +60,27 @@ public sealed class MarkerLayer : ISceneLayer
     private MarkerSmoother Smoother { get; }
 
     /// <summary>
+    ///     Diagnostics for the live playback capture: what the draws since <see cref="ResetDrawCounts" />
+    ///     did with their markers, summed over panes. A marker the frame carried can fail to reach the
+    ///     screen two ways, by belonging on another floor or by being placed outside the pane, and these
+    ///     say which.
+    /// </summary>
+    internal (int Considered, int Placed, int OnScreen) DrawCounts =>
+        (_considered, _placed, _onScreen);
+
+    private int _considered;
+    private int _onScreen;
+    private int _placed;
+
+    /// <summary>Zeroes <see cref="DrawCounts" />. Called by the capturing host just before a draw.</summary>
+    internal void ResetDrawCounts()
+    {
+        _considered = 0;
+        _placed = 0;
+        _onScreen = 0;
+    }
+
+    /// <summary>
     ///     Whether to draw the initials labels. Off is what the byte-exact golden tier renders with:
     ///     text metrics are a review gate, not an assert, so Tier A takes text out
     ///     of the comparison entirely rather than loosening the tolerance for everything else.
@@ -118,12 +139,17 @@ public sealed class MarkerLayer : ISceneLayer
         for (int i = 0; i < markers.Count; i++)
         {
             PlayerMarker marker = markers[i];
+            _considered++;
             if (!ctx.BelongsHere(marker.WorldZ))
             {
                 continue;
             }
 
-            DrawMarker(canvas, marker, in ctx);
+            _placed++;
+            if (DrawMarker(canvas, marker, in ctx))
+            {
+                _onScreen++;
+            }
         }
     }
 
@@ -169,12 +195,15 @@ public sealed class MarkerLayer : ISceneLayer
         canvas.DrawPath(_routePath, _route);
     }
 
-    private void DrawMarker(SKCanvas canvas, PlayerMarker marker, in SceneRenderContext ctx)
+    // Returns whether the disc landed inside the pane.
+    private bool DrawMarker(SKCanvas canvas, PlayerMarker marker, in SceneRenderContext ctx)
     {
         (float dx, float dy) = Smoother.Position(marker.Slot) ?? (marker.WorldX, marker.WorldY);
         (double sx, double sy) = ctx.Transform.WorldToScreen(dx, dy);
         float cx = (float)sx, cy = (float)sy;
         const float Radius = SceneDefaults.MarkerRadius;
+        bool onScreen = cx + Radius >= ctx.PaneBounds.Left && cx - Radius <= ctx.PaneBounds.Right &&
+            cy + Radius >= ctx.PaneBounds.Top && cy - Radius <= ctx.PaneBounds.Bottom;
 
         SKColor teamFill = ctx.Palette.TeamFill(marker.Team);
 
@@ -218,12 +247,13 @@ public sealed class MarkerLayer : ISceneLayer
 
         if (!DrawLabels || _text.Get(marker.Label, SceneDefaults.MarkerLabelSize) is not { } shaped)
         {
-            return;
+            return onScreen;
         }
 
         _label.Color = marker.IsAlive ? SKColors.Black : ctx.Palette.Label;
         (float ox, float oy) = shaped.OriginForCentre(cx, cy);
         canvas.DrawText(shaped.Blob, ox, oy, _label);
+        return onScreen;
     }
 
     // A translucent wedge in the team colour, from the disc's edge out to the cone length.

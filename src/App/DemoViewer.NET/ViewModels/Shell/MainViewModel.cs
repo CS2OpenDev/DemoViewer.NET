@@ -325,6 +325,10 @@ public partial class MainViewModel : ViewModelBase, IDisposable
     // Idle's park on background processing when the user turned it off for idle; ended by ResumeFromIdleAsync.
     private IDisposable? _idleHold;
 
+    // Background processing parked while a demo plays (ProcessingQueue.PauseDuringPlayback). Taken when play
+    // starts and dropped when it stops for any reason: pause, the end of the demo, a seek, a close.
+    private IDisposable? _playbackHold;
+
     // Bumped by every UnloadDemoState: a close that resumes to a different value lost the shell to an open.
     private int _unloadGeneration;
 
@@ -617,6 +621,10 @@ public partial class MainViewModel : ViewModelBase, IDisposable
             if (e.PropertyName == nameof(PlaybackController.CurrentFrameIndex))
             {
                 SyncNavFrameTextFromController();
+            }
+            else if (e.PropertyName == nameof(PlaybackController.IsPlaying))
+            {
+                UpdatePlaybackHold();
             }
         };
         Navigation = new FrameNavigationViewModel();
@@ -1747,6 +1755,7 @@ public partial class MainViewModel : ViewModelBase, IDisposable
         // Persist the session on teardown too (belt-and-suspenders alongside the
         // App.OnExit hook). No-op on WASM (SessionStore self-guards).
         SaveSession();
+        Interlocked.Exchange(ref _playbackHold, null)?.Dispose();
         if (_gate is not null)
         {
             _gate.Changed -= OnGateChanged;
@@ -5082,6 +5091,21 @@ public partial class MainViewModel : ViewModelBase, IDisposable
         else
         {
             NavFrameText = _navLastValidFrame.ToString(CultureInfo.InvariantCulture);
+        }
+    }
+
+    // A hold rather than Pause, like idle's: the queue's one pause flag is the user's, in the status strip, and
+    // playback must neither lift it nor leave one behind.
+    private void UpdatePlaybackHold()
+    {
+        if (Playback.IsPlaying && _processingQueue is { } queue &&
+            (_settings?.CurrentValue.ProcessingQueue.PauseDuringPlayback ?? true))
+        {
+            _playbackHold ??= queue.HoldBackground();
+        }
+        else
+        {
+            Interlocked.Exchange(ref _playbackHold, null)?.Dispose();
         }
     }
 

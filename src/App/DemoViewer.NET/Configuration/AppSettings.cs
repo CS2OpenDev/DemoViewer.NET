@@ -174,6 +174,19 @@ public sealed class DiagnosticsSettings
 
     /// <summary>How many rolled log files to retain (the active file plus this many older ones bound disk use).</summary>
     public int FileMaxCount { get; set; } = 5;
+
+    /// <summary>
+    ///     CS2DemoKit's profiling instrumentation (<c>Profiling.Enabled</c>): the parse, entity-decode and
+    ///     evaluator counters the Diagnostics tab shows. The settings form of <c>CS2DEMOKIT_PROFILE=1</c>.
+    ///     Default OFF. Applies live to the next run; the parse panel needs the demo reloaded.
+    /// </summary>
+    public bool EnableProfiling { get; set; }
+
+    /// <summary>
+    ///     Arm the live 2D playback capture (Diagnostics tab, 2D playback panel) from launch. Default OFF.
+    ///     Applies live.
+    /// </summary>
+    public bool CapturePlayback2D { get; set; }
 }
 
 /// <summary>
@@ -192,6 +205,13 @@ public sealed class ProcessingQueueSettings
     ///     runs regardless.
     /// </summary>
     public bool BackgroundProcessingEnabled { get; set; } = true;
+
+    /// <summary>
+    ///     Hold background processing while a demo plays. Default ON: a background parse allocates heavily,
+    ///     and the collections it triggers stall playback for hundreds of milliseconds. The demo being
+    ///     processed when play starts finishes; the next one waits until playback stops. Read on each play.
+    /// </summary>
+    public bool PauseDuringPlayback { get; set; } = true;
 
     /// <summary>
     ///     Max background-tier items held in the queue at once (a resource/clutter guard; the

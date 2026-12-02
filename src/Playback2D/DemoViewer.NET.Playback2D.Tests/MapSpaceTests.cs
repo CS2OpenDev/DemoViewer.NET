@@ -156,4 +156,23 @@ public class MapSpaceTests
         await Assert.That(space.Levels).IsEmpty();
         await Assert.That(raised).IsEqualTo(1);
     }
+
+    /// <summary>
+    ///     A snapshot is what a submission carries to the render thread, which draws after the UI thread has
+    ///     already advanced: a later rebuild of the live space must not reach it.
+    /// </summary>
+    [Test]
+    public async Task ASnapshot_KeepsItsLevels_ThroughALaterRebuild()
+    {
+        MapSpace space = new();
+        space.Rebuild([new FloorSlice(0, 1280)]);
+        MapSpace snapshot = space.Snapshot();
+
+        space.Rebuild([new FloorSlice(0, 640), new FloorSlice(640, 1280)]);
+
+        await Assert.That(space.Levels.Count).IsEqualTo(2);
+        await Assert.That(snapshot.Levels.Count).IsEqualTo(1);
+        await Assert.That(snapshot.Version).IsLessThan(space.Version);
+        await Assert.That(snapshot.LevelIndexFor(1000)).IsEqualTo(0);
+    }
 }

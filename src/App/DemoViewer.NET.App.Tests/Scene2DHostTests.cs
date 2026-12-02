@@ -46,6 +46,30 @@ public class Scene2DHostTests
     }
 
     /// <summary>
+    ///     The tab rebuilds its pooled frame under the render gate of the host drawing it. Avalonia draws a
+    ///     submission after the UI thread has moved on, and a rebuild outside the gate emptied the marker
+    ///     list under a draw: tokens vanished for a frame. Detaching hands the gate back.
+    /// </summary>
+    [Test]
+    public async Task TheTab_RebuildsItsFrameUnderTheHostsRenderGate()
+    {
+        await HeadlessSession.RunOnUi(async () =>
+        {
+            (Playback2DTabViewModel vm, Playback2DFakeContext _) = Playback2DTimelineHarness.Tab();
+            (Window window, Playback2DView view) = Playback2DTimelineHarness.Show(vm);
+            Scene2DHost host = (Scene2DHost)Playback2DTimelineHarness.Surface(view);
+
+            await Assert.That(vm.RenderGate).IsNotNull();
+            await Assert.That(vm.RenderGate).IsSameReferenceAs(host.Compositor.Gate);
+
+            host.DataContext = null;
+            await Assert.That(vm.RenderGate).IsNull();
+
+            window.Close();
+        });
+    }
+
+    /// <summary>
     ///     The host satisfies <see cref="IPlayback2DSurface" />, which is what the mode menu, the follow
     ///     funnel and the Fit button drive it through.
     /// </summary>

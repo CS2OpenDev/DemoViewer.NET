@@ -9,6 +9,7 @@ using Avalonia.Styling;
 using Avalonia.Threading;
 using CS2DemoKit.Analysis.Diagnostics;
 using DemoViewer.NET.Configuration;
+using DemoViewer.NET.Diagnostics;
 using DemoViewer.NET.Extensions;
 using DemoViewer.NET.Extensions.Loading;
 using DemoViewer.NET.Extensions.Manifest;
@@ -106,6 +107,7 @@ public class App : Application
             ServiceProvider services = BuildServices(windowService);
             _backstops ??= ExtensionBackstops.Install(services.GetRequiredService<ExtensionFaults>());
             WireTheme(services); // apply persisted theme + keep it live
+            WireProfiling(services); // before the shell, so the Diagnostics tab starts in the right state
             MainViewModel viewModel = services.GetRequiredService<MainViewModel>();
             WireDiagnosticsLogging(services, viewModel); // internal ILogger pillar -> Diagnostics tab + file
             WireThemeWarning(services, viewModel);
@@ -513,6 +515,7 @@ public class App : Application
             ServiceProvider services = BuildServices(windowService);
             _backstops ??= ExtensionBackstops.Install(services.GetRequiredService<ExtensionFaults>());
             WireTheme(services); // apply persisted theme + keep it live
+            WireProfiling(services);
             MainViewModel viewModel = services.GetRequiredService<MainViewModel>();
             WireDiagnosticsLogging(services,
                 viewModel); // internal ILogger pillar -> Diagnostics tab (file no-ops on WASM)
@@ -676,6 +679,15 @@ public class App : Application
     /// </summary>
     // internal so AppCompositionRootTests can drive the real startup path (Reload → Install → ApplyTheme +
     // the Reloaded → repaint subscription). Otherwise the launch-time theme wiring is untested.
+    // The profiling settings drive the same switches the environment variables do, and follow edits to
+    // the settings file as well as the Settings page.
+    private static void WireProfiling(IServiceProvider services)
+    {
+        IOptionsMonitor<AppSettings> monitor = services.GetRequiredService<IOptionsMonitor<AppSettings>>();
+        ProfilingSwitches.Apply(monitor.CurrentValue.Diagnostics);
+        monitor.OnChange(s => Dispatcher.UIThread.Post(() => ProfilingSwitches.Apply(s.Diagnostics)));
+    }
+
     internal static void WireTheme(IServiceProvider services)
     {
         ThemeRegistry registry = services.GetRequiredService<ThemeRegistry>();

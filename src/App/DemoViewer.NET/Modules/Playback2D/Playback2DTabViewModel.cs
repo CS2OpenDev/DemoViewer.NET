@@ -11,6 +11,7 @@ using CommunityToolkit.Mvvm.Input;
 using CS2DemoKit.Analysis.PlayerStats;
 using CS2DemoKit.Analysis.Visibility;
 using DemoViewer.NET.Configuration;
+using DemoViewer.NET.Diagnostics;
 using DemoViewer.NET.Extensions;
 using DemoViewer.NET.Modules.Abstractions;
 using DemoViewer.NET.Modules.Playback2D.Annotations;
@@ -19,12 +20,14 @@ using DemoViewer.NET.Modules.Playback2D.Timeline;
 using DemoViewer.NET.Playback2D;
 using DemoViewer.NET.Playback2D.Annotations;
 using DemoViewer.NET.Playback2D.Assets;
+using DemoViewer.NET.Playback2D.Compositing;
 using DemoViewer.NET.Playback2D.Hud;
 using DemoViewer.NET.Playback2D.Input;
 using DemoViewer.NET.Playback2D.Levels;
 using DemoViewer.NET.Playback2D.Pipeline;
 using DemoViewer.NET.Playback2D.Pipeline.Annotations;
 using DemoViewer.NET.Playback2D.Pipeline.Assets;
+using DemoViewer.NET.Playback2D.Pipeline.Benchmarking;
 using DemoViewer.NET.Playback2D.Pipeline.Export;
 using DemoViewer.NET.Playback2D.Pipeline.Ffmpeg;
 using DemoViewer.NET.Playback2D.Pipeline.Frames;
@@ -1409,6 +1412,22 @@ public sealed partial class Playback2DTabViewModel : ObservableObject, IWorkspac
     }
 
     /// <summary>
+    ///     The render gate of the host drawing this view-model's frames, set by <c>Scene2DHost</c> while it
+    ///     is attached.
+    ///     <para>
+    ///         <b>Every rebuild of the published frame happens inside it.</b> <c>SceneFrameBuilder</c> refills
+    ///         two pooled frames in place, and the kill feed is a list refilled in place too. Avalonia draws a
+    ///         submission on its render thread after the UI thread has moved on, so without the gate a draw
+    ///         could read a marker list in the middle of being cleared and refilled: some or all tokens
+    ///         vanished for a frame and came back on the next. Inside the gate a draw sees a whole frame,
+    ///         at worst a newer one.
+    ///     </para>
+    /// </summary>
+    internal SceneRenderGate? RenderGate { get; set; }
+
+    private IDisposable? EnterRenderGate() => RenderGate?.Enter();
+
+    /// <summary>
     ///     Raised once per coalesced <c>Advanced</c> push (after draw-state is updated) so the custom-drawn
     ///     viewport can <c>InvalidateVisual()</c>. One VM event per push → one invalidate is the whole
     ///     render-frame-coalescing story (the host already coalesces <c>Advanced</c> to ≤1/render-frame).
@@ -2377,10 +2396,14 @@ public sealed partial class Playback2DTabViewModel : ObservableObject, IWorkspac
 
         // Drop every per-demo cache the builder holds (ring deltas, death-marker positions, trails, the
         // once-per-demo section-height read) so nothing glides in from a prior demo or position.
-        _frameBuilder.Reset();
         _tickRate = _context.TickRate > 0 ? _context.TickRate : 64;
-        UpdateKillFeedWindow(_context.CurrentTick); // show the kills around the resync position immediately
-        BuildFrame(_context.CurrentPlayers, _context.Entities, _context.CurrentFrameIndex, _context.CurrentTick);
+        using (EnterRenderGate())
+        {
+            _frameBuilder.Reset();
+            UpdateKillFeedWindow(_context.CurrentTick); // show the kills around the resync position immediately
+            BuildFrame(_context.CurrentPlayers, _context.Entities, _context.CurrentFrameIndex,
+                _context.CurrentTick);
+        }
 
         // Activation and DemoReset are exactly the two moments the demo's event set can change, so the
         // timeline is rebuilt here and nowhere else. The fresh adapter that drops the previous demo's
@@ -2571,16 +2594,21 @@ public sealed partial class Playback2DTabViewModel : ObservableObject, IWorkspac
 
     private void OnAdvanced(IPlaybackSnapshot snapshot)
     {
+        LivePlaybackCapture? capture = PlaybackProfiling.Current;
+        long captureStart = capture?.Now() ?? 0;
         PushCount++;
 
-        // The kill window is refreshed BEFORE the frame is built so the built frame carries this tick's
-        // rows (the HUD layer reads Scene2DFrame.KillFeed). It is a pure filter over the pre-built
-        // timeline, so the order is free of side effects.
-        UpdateKillFeedWindow(snapshot.Tick);
+        using (EnterRenderGate())
+        {
+            // The kill window is refreshed BEFORE the frame is built so the built frame carries this
+            // tick's rows (the HUD layer reads Scene2DFrame.KillFeed). It is a pure filter over the
+            // pre-built timeline, so the order is free of side effects.
+            UpdateKillFeedWindow(snapshot.Tick);
 
-        // Seek detection (backward → drop the ring delta + death-marker caches; any large jump → drop the
-        // live-accumulated trails) lives in SceneFrameBuilder, which owns the frame delta.
-        BuildFrame(snapshot.Players, snapshot.Entities, snapshot.FrameIndex, snapshot.Tick);
+            // Seek detection (backward → drop the ring delta + death-marker caches; any large jump → drop
+            // the live-accumulated trails) lives in SceneFrameBuilder, which owns the frame delta.
+            BuildFrame(snapshot.Players, snapshot.Entities, snapshot.FrameIndex, snapshot.Tick);
+        }
         Status = $"2D Playback — active · frame {snapshot.FrameIndex} · " +
             $"{CurrentFrame.Markers.Count} players · {PushCount} pushes";
 
@@ -2588,6 +2616,7 @@ public sealed partial class Playback2DTabViewModel : ObservableObject, IWorkspac
         // NavStrip nav, palette jumps and LiveSync-driven seeks alike. A binary search and two sets.
         Timeline.UpdatePlayhead(snapshot.FrameIndex, snapshot.Tick);
         Surface.NotifyPlayheadChanged(snapshot.Tick);
+        capture?.Push(captureStart, snapshot.FrameIndex, snapshot.Tick, CurrentFrame.Markers.Count);
 
         // Mark the viewport dirty; the View coalesces this to one InvalidateVisual on the render frame.
         FrameUpdated?.Invoke();

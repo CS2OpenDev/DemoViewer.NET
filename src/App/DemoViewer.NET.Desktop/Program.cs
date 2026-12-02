@@ -7,6 +7,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Threading;
 using CS2DemoKit.Analysis.Diagnostics;
 using DemoViewer.NET.Configuration;
+using DemoViewer.NET.Diagnostics;
 using DemoViewer.NET.Extensions;
 using DemoViewer.NET.Extensions.Loading;
 using DemoViewer.NET.Extensions.StratBook;
@@ -27,6 +28,7 @@ internal static class Program
     // Set by Restart, started by Main once the lifetime has returned: the old process saves, tears down
     // and flushes first, so the new one does not race it on settings.json or a patched CS2 install.
     private static ProcessStartInfo? s_pendingRestart;
+    private static int s_profileExitCode = PlaybackProfileRun.ExitFailed;
 
     // Avalonia configuration, don't remove; also used by visual designer.
     /// <summary>Build avalonia app.</summary>
@@ -71,13 +73,41 @@ internal static class Program
 
         builder.Run();
 
+        // --profile-playback: an unattended 2D playback measurement for scripts and agents (see
+        // PlaybackProfileRun). It runs in its own config folder unless DEMOVIEWER_CONFIG_DIR names one, so it
+        // neither hands off to nor writes over a copy the user has open. Decided before the instance claim,
+        // because the folder decides which instance is claimed.
+        PlaybackProfileOptions? profile = PlaybackProfileOptions.Parse(args, out string? profileError);
+        if (profileError is not null)
+        {
+            Console.Error.WriteLine("profile-playback: " + profileError);
+            Console.Error.WriteLine(PlaybackProfileOptions.Usage);
+            Environment.ExitCode = PlaybackProfileRun.ExitUsage;
+            return;
+        }
+
+        (string Root, bool Created)? profileConfig = profile is null ? null : PlaybackProfileRun.PrepareConfigRoot();
+        if (profile is { OutDir: null } && profileConfig is { Created: true })
+        {
+            // The throwaway folder, logs and all, is deleted on exit: the reports must land somewhere else.
+            profile = profile with { OutDir = Environment.CurrentDirectory };
+        }
+
         // One instance per config root: the stores under it load once and write their whole state back, so a
         // second process would write its stale copy over the first's changes. A second launch hands its demo
         // (or just the request to come forward) to the running window and exits before it writes anything,
         // the launch-state file included. A relaunch waits for the old process to let go: see SingleInstance.
-        SingleInstanceClaim claim = SingleInstance.Claim(AppPaths.ConfigRoot, SingleInstance.DemoArgument(args));
+        SingleInstanceClaim claim = SingleInstance.Claim(AppPaths.ConfigRoot,
+            profile is null ? SingleInstance.DemoArgument(args) : null);
         if (claim.HandedOff)
         {
+            if (profile is not null)
+            {
+                Console.Error.WriteLine(
+                    $"profile-playback: DemoViewer.NET is already running for {AppPaths.ConfigRoot}. Close it, or unset DEMOVIEWER_CONFIG_DIR to run in a throwaway folder.");
+                Environment.ExitCode = PlaybackProfileRun.ExitBusy;
+            }
+
             return;
         }
 
@@ -168,7 +198,7 @@ internal static class Program
             (App.Services?.GetService(typeof(IOptionsMonitor<AppSettings>)) as IOptionsMonitor<AppSettings>)
             ?.CurrentValue.Updates.SubscribeToBeta ?? false);
 
-        // DEMOVIEWER_PROFILE=1 attaches the analysis profiling listeners (Meter counters + phase-timeline
+        // CS2DEMOKIT_PROFILE=1 attaches the analysis profiling listeners (Meter counters + phase-timeline
         // spans) for the whole app session and dumps a combined (session-aggregate) report on exit.
         // Default (env unset): a null session, no listeners, no cost. The report goes to Console.Out, so
         // on Windows (this is a WinExe) it only appears when launched from a terminal or via `dotnet run`.
@@ -177,9 +207,35 @@ internal static class Program
         // Requests reach the handler once Avalonia is set up: it posts to the UI dispatcher, which must not be
         // first reached from the listener's pool thread before the platform exists. Earlier ones are held.
         BuildAvaloniaApp()
-            .AfterSetup(_ => instance?.Listen(static demoPath => Dispatcher.UIThread.Post(() => Activate(demoPath, 0))))
+            .AfterSetup(_ =>
+            {
+                instance?.Listen(static demoPath => Dispatcher.UIThread.Post(() => Activate(demoPath, 0)));
+                if (profile is not null)
+                {
+                    Dispatcher.UIThread.Post(() => StartProfile(profile, 0));
+                }
+            })
             .StartWithClassicDesktopLifetime(args);
         launch.MarkExited();
+
+        if (profile is not null)
+        {
+            Environment.ExitCode = s_profileExitCode;
+            instance?.Dispose();
+            if (profileConfig is { Created: true } config)
+            {
+                try
+                {
+                    Directory.Delete(config.Root, true);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // A throwaway folder under temp; one that is still locked is left for the OS to clear.
+                }
+            }
+
+            return;
+        }
 
         // Let go before the relaunch below starts, so it takes the lock at once rather than waiting out this
         // process. Everything that writes under the config root has flushed by now.
@@ -227,6 +283,53 @@ internal static class Program
                 desktop.TryShutdown();
             }
         });
+    }
+
+    // Waits for the shell the way Activate does, runs the profile, then shuts down with its exit code.
+    private static void StartProfile(PlaybackProfileOptions profile, int attempt)
+    {
+        if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime
+            {
+                MainWindow: { IsVisible: true, DataContext: MainViewModel shell }
+            } desktop)
+        {
+            if (attempt < 240)
+            {
+                DispatcherTimer.RunOnce(() => StartProfile(profile, attempt + 1), TimeSpan.FromMilliseconds(250));
+            }
+            else
+            {
+                Console.Error.WriteLine("profile-playback: failed: the main window never came up");
+                ShutDown();
+            }
+
+            return;
+        }
+
+        _ = Run();
+
+        async Task Run()
+        {
+            try
+            {
+                s_profileExitCode = await PlaybackProfileRun.RunAsync(shell, profile, Console.Out);
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("profile-playback: failed: " + ex);
+                s_profileExitCode = PlaybackProfileRun.ExitFailed;
+            }
+
+            desktop.TryShutdown(s_profileExitCode);
+        }
+
+        static void ShutDown()
+        {
+            if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime lifetime)
+            {
+                lifetime.TryShutdown(PlaybackProfileRun.ExitFailed);
+            }
+        }
     }
 
     // A later launch's request: bring the window forward and open its demo, if it named one. One that arrives

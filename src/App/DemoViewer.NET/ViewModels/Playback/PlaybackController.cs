@@ -6,6 +6,8 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using CS2DemoKit.Parser;
 using CS2DemoKit.Parser.EntityTracking;
+using DemoViewer.NET.Diagnostics;
+using DemoViewer.NET.Playback2D.Pipeline.Benchmarking;
 
 #endregion
 
@@ -541,7 +543,6 @@ public sealed partial class PlaybackController : ObservableObject, IDisposable
     ///     clock sets to TickRate × <see cref="Speed" /> whatever the timer's own rate. Must be LINEAR in
     ///     Speed: the historical bug paced the timer at TickRate×Speed too, making it quadratic.
     /// </summary>
-    internal double EffectiveFramesPerSecond() => TickRate * Speed;
 
     /// <summary>Test seam: one timer fire, at whatever <see cref="Clock" /> says now.</summary>
     internal void PumpTimer() => OnTimerTick(null, EventArgs.Empty);
@@ -575,6 +576,8 @@ public sealed partial class PlaybackController : ObservableObject, IDisposable
 
         int stepCount = (int)Math.Min(behind, MaxCatchUpFrames);
         bool gaveUp = behind > stepCount;
+        LivePlaybackCapture? capture = PlaybackProfiling.Current;
+        long captureStart = capture?.Now() ?? 0;
 
         int stepped = 0;
         for (int k = 0; k < stepCount; k++)
@@ -590,6 +593,8 @@ public sealed partial class PlaybackController : ObservableObject, IDisposable
             CurrentTick = f[next].ServerTick;
             stepped++;
         }
+
+        capture?.PlayStep(captureStart, CurrentFrameIndex, CurrentTick, stepped, behind, gaveUp);
 
         if (gaveUp)
         {

@@ -8,6 +8,7 @@ using Avalonia.Input;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using CS2DemoKit.Analysis.Visibility;
+using DemoViewer.NET.Diagnostics;
 using DemoViewer.NET.Extensions;
 using DemoViewer.NET.Modules.Playback2D;
 using DemoViewer.NET.Playback2D;
@@ -16,6 +17,7 @@ using DemoViewer.NET.Playback2D.Compositing;
 using DemoViewer.NET.Playback2D.Input;
 using DemoViewer.NET.Playback2D.Layers;
 using DemoViewer.NET.Playback2D.Levels;
+using DemoViewer.NET.Playback2D.Pipeline.Benchmarking;
 using DemoViewer.NET.Playback2D.Pipeline.Headless;
 using DemoViewer.NET.Playback2D.Pipeline.Layers;
 using DemoViewer.NET.Playback2D.Tools;
@@ -74,6 +76,52 @@ public class Scene2DHostFrameHostTests
 
             await Assert.That(nonBg).IsGreaterThan(100);
             await Assert.That(team).IsTrue();
+
+            window.Close();
+        });
+    }
+
+    /// <summary>
+    ///     With the Diagnostics capture armed, the host reports its submission and its draw, the
+    ///     compositor reports its layers, and an unarmed host detaches the profiler again.
+    /// </summary>
+    [Test]
+    public async Task AnArmedCapture_SeesTheSubmissionTheDrawAndTheLayers()
+    {
+        await HeadlessSession.RunOnUi(async () =>
+        {
+            FakeSceneFrameHost fake = new();
+            fake.Publish(Frame(1, true, TenTokens()));
+
+            LivePlaybackCapture capture = PlaybackProfiling.Start();
+            (Window window, Scene2DHost host) = Mount(fake);
+            try
+            {
+                host.ForceLeaseUnavailableForTest();
+                host.FitToExtent();
+                Playback2DTimelineHarness.Pump();
+                await Assert.That(window.CaptureRenderedFrame()).IsNotNull();
+                await Assert.That(host.Compositor.Profiler).IsSameReferenceAs(capture);
+            }
+            finally
+            {
+                PlaybackProfiling.Stop();
+            }
+
+            LivePlaybackReport report = capture.Snapshot();
+            await Assert.That(report.Submissions).IsGreaterThan(0);
+            await Assert.That(report.Renders).IsGreaterThan(0);
+            // The first frame drew before the fallback was forced; every one after it is a bitmap draw.
+            await Assert.That(report.CpuFallbackDraws).IsGreaterThan(0);
+            await Assert.That(report.LeaseFailures).IsEqualTo(0);
+            await Assert.That(report.EmptyDraws).IsEqualTo(0);
+            await Assert.That(report.Layers.Layers.Count).IsGreaterThan(0);
+
+            // Disarmed: the next frame takes the profiler off the compositor.
+            fake.Publish(Frame(2, false, TenTokens()));
+            Playback2DTimelineHarness.Pump();
+            window.CaptureRenderedFrame();
+            await Assert.That(host.Compositor.Profiler).IsNull();
 
             window.Close();
         });

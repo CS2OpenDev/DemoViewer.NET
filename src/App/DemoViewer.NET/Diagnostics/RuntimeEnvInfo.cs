@@ -34,7 +34,8 @@ public static class RuntimeEnvInfo
         "DOTNET_TieredPGO",
         "DOTNET_ReadyToRun",
         // App-specific
-        "DEMOVIEWER_PROFILE", // runtime profiling switch (ProfilingSession)
+        "CS2DEMOKIT_PROFILE", // runtime profiling switch (Profiling.Enabled, ProfilingSession)
+        "DEMOVIEWER_PROFILE", // the older spelling; ProfilingSwitches still honours it
         "DEMO_PATH", // auto-load path (DEBUG)
         // Avalonia rendering / platform (affect render bugs)
         "AVALONIA_GLOBAL_SCALE_FACTOR",
@@ -68,7 +69,7 @@ public static class RuntimeEnvInfo
         ];
 
         // At-a-glance "is profiling active" line a bug reporter wants. Profiling is a single runtime
-        // switch now (Profiling.Enabled, via DEMOVIEWER_PROFILE); report its live state plus whether the
+        // switch now (Profiling.Enabled, via the setting or CS2DEMOKIT_PROFILE); report its live state plus whether the
         // last parse actually captured data (the parse panel populates only from a profiled load).
         bool profiling = Profiling.Enabled;
         bool parseCaptured = ParseProfilingSnapshot.Read().Enabled;

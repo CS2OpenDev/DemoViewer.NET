@@ -237,6 +237,49 @@
                         </StackPanel>
                     </Expander>
 
+                    <!-- 2D playback capture: where each frame's time went, and blank-frame suspects. Default off. -->
+                    <Expander Classes="diagPanel"
+                              Header="2D playback"
+                              IsExpanded="False">
+                        <StackPanel Spacing="8" Margin="0 4 0 0">
+                            <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+                                <ToggleSwitch Grid.Column="0"
+                                              IsChecked="{Binding PlaybackCapturing}"
+                                              OnContent="Capture" OffContent="Capture" />
+                                <Button Grid.Column="2"
+                                        Content="Refresh"
+                                        Command="{Binding RefreshPlaybackCaptureCommand}"
+                                        FontSize="11" Padding="10 3" Margin="0 0 6 0" />
+                                <Button Grid.Column="3"
+                                        Content="Save capture"
+                                        Command="{Binding SavePlaybackCaptureCommand}"
+                                        FontSize="11" Padding="10 3" />
+                            </Grid>
+
+                            <TextBlock Text="{Binding PlaybackCaptureStatus}" Classes="diagHint" TextWrapping="Wrap" />
+
+                            <ui:KeyValueTable Rows="{Binding PlaybackSummaryRows}" />
+
+                            <Border Background="{DynamicResource PanelBg}" CornerRadius="4" Padding="0 4">
+                                <StackPanel>
+                                    <Border Classes="sectionHeader">
+                                        <TextBlock Text="WORST GAPS BETWEEN DRAWS" Classes="sectionLabel" />
+                                    </Border>
+                                    <ui:KeyValueTable Rows="{Binding PlaybackGapRows}" Margin="0 4 0 0" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Background="{DynamicResource PanelBg}" CornerRadius="4" Padding="0 4">
+                                <StackPanel>
+                                    <Border Classes="sectionHeader">
+                                        <TextBlock Text="LAYERS" Classes="sectionLabel" />
+                                    </Border>
+                                    <ui:KeyValueTable Rows="{Binding PlaybackLayerRows}" Margin="0 4 0 0" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Expander>
+
                     <!-- Parse profiling (compile-gated: PROFILE_PARSE) -->
                     <Expander Classes="diagPanel"
                               Header="Parse pipeline"
@@ -287,7 +330,7 @@
                             <!-- Desktop-only out-of-app capture hint -->
                             <TextBlock Classes="diagHint"
                                        IsVisible="{x:Static vm:DiagnosticsTabViewModel.IsDesktopHost}"
-                                       Text="Out-of-app: launch with DEMOVIEWER_PROFILE=1 for an on-exit report, or attach dotnet-counters / dotnet-trace to this process." />
+                                       Text="Out-of-app: launch with CS2DEMOKIT_PROFILE=1 for an on-exit report, or attach dotnet-counters / dotnet-trace to this process." />
                         </StackPanel>
                     </Expander>
 

@@ -144,6 +144,10 @@ public sealed partial class SettingsViewModel : ViewModelBase, IDisposable
     [ObservableProperty]
     private bool _backgroundProcessingEnabled;
 
+    /// <summary>Hold background processing while a demo plays → <c>AppSettings.ProcessingQueue.PauseDuringPlayback</c>.</summary>
+    [ObservableProperty]
+    private bool _pauseProcessingDuringPlayback;
+
     /// <summary>
     ///     The row currently waiting for a keypress, or null. At most one at a time: two armed rows would
     ///     make the next key ambiguous, and the view routes every key to this one while it is set.
@@ -176,6 +180,14 @@ public sealed partial class SettingsViewModel : ViewModelBase, IDisposable
     /// <summary>Max rows in the in-app log window → <c>AppSettings.Diagnostics.MaxLogRows</c>. Live (v0.6.0).</summary>
     [ObservableProperty]
     private int _diagnosticsMaxLogRows;
+
+    /// <summary>CS2DemoKit profiling instrumentation → <c>AppSettings.Diagnostics.EnableProfiling</c>. Live.</summary>
+    [ObservableProperty]
+    private bool _diagnosticsProfilingEnabled;
+
+    /// <summary>Live 2D playback capture from launch → <c>AppSettings.Diagnostics.CapturePlayback2D</c>. Live.</summary>
+    [ObservableProperty]
+    private bool _diagnosticsCapturePlayback2D;
 
     /// <summary>
     ///     Mirror internal logs to a rolling file → <c>AppSettings.Diagnostics.WriteLogFile</c> (takes effect next
@@ -565,6 +577,8 @@ public sealed partial class SettingsViewModel : ViewModelBase, IDisposable
         _diagnosticsMaxLogRows = current.Diagnostics.MaxLogRows;
         _diagnosticsFileMaxSizeKb = current.Diagnostics.FileMaxSizeKilobytes;
         _diagnosticsFileMaxCount = current.Diagnostics.FileMaxCount;
+        _diagnosticsProfilingEnabled = current.Diagnostics.EnableProfiling;
+        _diagnosticsCapturePlayback2D = current.Diagnostics.CapturePlayback2D;
         // Highlights section: seed from fields so construction trips no change-hooks.
         _highlightsBackgroundScan = current.Highlights.BackgroundScan;
         _reelOutputFolder = current.Highlights.ReelOutputDirectory;
@@ -579,6 +593,7 @@ public sealed partial class SettingsViewModel : ViewModelBase, IDisposable
         _reelBitrateKbps = current.Highlights.ReelBitrateKbps ?? 0;
         // Background processing section: seed from fields so construction trips no change-hooks.
         _backgroundProcessingEnabled = current.ProcessingQueue.BackgroundProcessingEnabled;
+        _pauseProcessingDuringPlayback = current.ProcessingQueue.PauseDuringPlayback;
         _maxQueueSize = current.ProcessingQueue.MaxQueueSize;
         _maxConcurrency = current.ProcessingQueue.MaxConcurrency;
         // Idle section: seed from fields so construction trips no change-hooks. The model is a TimeSpan;
@@ -1610,6 +1625,26 @@ public sealed partial class SettingsViewModel : ViewModelBase, IDisposable
         Persist(s => s.Diagnostics.WriteLogFile = value);
     }
 
+    partial void OnDiagnosticsProfilingEnabledChanged(bool value)
+    {
+        if (_applyingExternal)
+        {
+            return;
+        }
+
+        Persist(s => s.Diagnostics.EnableProfiling = value);
+    }
+
+    partial void OnDiagnosticsCapturePlayback2DChanged(bool value)
+    {
+        if (_applyingExternal)
+        {
+            return;
+        }
+
+        Persist(s => s.Diagnostics.CapturePlayback2D = value);
+    }
+
     // The three caps (v0.6.0) clamp defensively like MaxQueueSize: a hand-edited settings.json or a
     // typo'd field must not produce a zero-row log window or an unbounded file set.
 
@@ -1776,6 +1811,16 @@ public sealed partial class SettingsViewModel : ViewModelBase, IDisposable
         }
 
         Persist(s => s.ProcessingQueue.BackgroundProcessingEnabled = value);
+    }
+
+    partial void OnPauseProcessingDuringPlaybackChanged(bool value)
+    {
+        if (_applyingExternal)
+        {
+            return;
+        }
+
+        Persist(s => s.ProcessingQueue.PauseDuringPlayback = value);
     }
 
     partial void OnMaxQueueSizeChanged(int value)
@@ -2685,6 +2730,8 @@ public sealed partial class SettingsViewModel : ViewModelBase, IDisposable
             DiagnosticsMaxLogRows = settings.Diagnostics.MaxLogRows;
             DiagnosticsFileMaxSizeKb = settings.Diagnostics.FileMaxSizeKilobytes;
             DiagnosticsFileMaxCount = settings.Diagnostics.FileMaxCount;
+            DiagnosticsProfilingEnabled = settings.Diagnostics.EnableProfiling;
+            DiagnosticsCapturePlayback2D = settings.Diagnostics.CapturePlayback2D;
             // Highlights section.
             HighlightsBackgroundScan = settings.Highlights.BackgroundScan;
             ReelOutputFolder = settings.Highlights.ReelOutputDirectory;
@@ -2699,6 +2746,7 @@ public sealed partial class SettingsViewModel : ViewModelBase, IDisposable
             ReelBitrateKbps = settings.Highlights.ReelBitrateKbps ?? 0;
             // Background processing section.
             BackgroundProcessingEnabled = settings.ProcessingQueue.BackgroundProcessingEnabled;
+            PauseProcessingDuringPlayback = settings.ProcessingQueue.PauseDuringPlayback;
             MaxQueueSize = settings.ProcessingQueue.MaxQueueSize;
             MaxConcurrency = settings.ProcessingQueue.MaxConcurrency;
             // Idle section.

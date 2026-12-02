@@ -19,14 +19,20 @@ turned on three equivalent ways:
 | `CS2DEMOKIT_PROFILE=1` env var | at process start | `Profiling.Enabled` resolves to `true`; `ProfilingSession` also attaches the Meter + ActivitySource listeners and dumps a combined report on exit |
 | `--profile` bench flag | before the bench run | sets `Profiling.Enabled = true` and attaches the Meter + Activity listeners for the run |
 | `Profiling.Enabled = true` (API) | before a run (e.g. the Diagnostics tab) | flips the switch programmatically |
+| Settings → Diagnostics → Profiling, or `Diagnostics.EnableProfiling` in `settings.json` | live, from launch | sets `Profiling.Enabled`; no on-exit report |
 
 The env var accepts `1` / `true` / `yes` (case-insensitive). Default (unset / not flipped):
 everything off.
 
 > **Env-var spelling.** The switch moved into the CS2DemoKit packages, and its variable is
-> `CS2DEMOKIT_PROFILE`. AnalysisBench's usage text and `RuntimeEnvInfo` still name `DEMOVIEWER_PROFILE`;
-> that spelling no longer flips `Profiling.Enabled` on its own. `dv2d` honours **both** (see below);
-> elsewhere, use `CS2DEMOKIT_PROFILE`.
+> `CS2DEMOKIT_PROFILE`. The app and `dv2d` also honour the older `DEMOVIEWER_PROFILE`; AnalysisBench
+> reads only `CS2DEMOKIT_PROFILE`. In the app either variable forces profiling on for the session,
+> whatever the settings say.
+
+The app has a second switch with the same three routes: the live 2D playback capture (Diagnostics tab,
+**2D playback** panel). It is armed by the Diagnostics tab toggle, by Settings → Diagnostics →
+Profiling → *Capture 2D playback timing* (`Diagnostics.CapturePlayback2D` in `settings.json`), or by
+either environment variable. The settings apply live, including to a hand edit of `settings.json`.
 
 **Threading contract: set before the run.** `Profiling.Enabled` is read on `Parallel.For` worker
 threads (parse pass-2, the parallel digest producer). Set it *before* the run it governs begins; the
@@ -220,6 +226,66 @@ dv2d export --demo match.dem --from t72000 --to t79680 --size 1280x720 --fps 60 
 `dv2d` reads) turns the scene capture on implicitly. The reverse is not true: `--perf` deliberately
 does **not** set `Profiling.Enabled`, because the tracker decode is one of the stages being timed.
 Full contract: [`playback2d-v2/dv2d.md`](playback2d-v2/dv2d.md#performance-capture---perf).
+
+## Live 2D playback capture, unattended (scripts and agents)
+
+`dv2d --perf` prices the scene offline. It never runs Avalonia's UI and render threads, the dispatcher
+timer or the compositor, which is where a playback hitch or a blank frame happens. For that, run the real
+app unattended:
+
+```sh
+DemoViewer.NET.Desktop --profile-playback <demo.dem> [--seconds 30] [--speed 1] [--start-tick N]
+                       [--warmup 2] [--out <dir>]
+```
+
+It loads the demo, opens the 2D Playback tab, seeks to `--start-tick` (default: a third of the way in),
+plays for `--warmup` seconds and throws them away, then measures `--seconds` of playback. It writes
+`playback2d-<time>.txt`, `.csv` and `.json` to `--out`, prints their paths and the text report to stdout,
+and exits. Without `--out` the reports go to the current folder, because the throwaway config folder is
+deleted on exit; with `DEMOVIEWER_CONFIG_DIR` set they go to that folder's `logs`.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | measured |
+| 1 | the run failed: the demo did not load, the tab did not open, or nothing was drawn |
+| 2 | bad arguments (the reason and the usage go to stderr) |
+| 3 | another instance holds the config folder |
+
+- **Isolation.** It runs in a throwaway config folder under the temp folder, deleted on exit, unless
+  `DEMOVIEWER_CONFIG_DIR` names one. It therefore never hands off to, or writes over, a copy of the app
+  that is open. A folder with no `settings.json` is seeded so nothing waits for a person: no first-run
+  wizard, no update check. A throwaway folder also means default settings and an empty library: no
+  background queue work competes with playback unless you point it at a real config folder.
+- **It opens a real window.** The draw path under test is the GPU one, so the run needs a desktop
+  session; the window closes itself.
+- **Run a build that finds the map assets.** The asset locator walks up from the executable to the
+  repo's `assets/`, so build into the repo (`dotnet build src/App/DemoViewer.NET.Desktop -o
+  artifacts/profile-desktop` while another copy holds the normal output) or run an installed copy. A
+  build elsewhere draws no radar and guesses floors from player heights, which measures a different
+  scene: on a multi-floor map the guessed floors drift and rebuild.
+- **Stdout.** The app is a Windows GUI executable: a terminal does not attach to its console, but a pipe
+  does (`... > run.log`). The files are the dependable channel; the exit code is always set.
+
+The JSON (`schema: demoviewer.playback2d-capture/1`) is the machine-readable report. Its names are
+stable; fields are added, never renamed:
+
+- `run`: the options, the end tick, the OS and processor count.
+- `timingsMs`: `drawInterval`, `playLoopDecode`, `frameBuild`, `hostAdvance`, `draw` and
+  `submitToDrawLag`, each with `p50`/`p95`/`p99`/`max`/`mean`.
+- `hitches`, `hitchThresholdMs`, and `worstGaps`: the 50 worst gaps between draws, each split into
+  `decodeMs`, `frameBuildMs`, `hostAdvanceMs`, `drawMs` and `unaccountedMs`, with the collections inside
+  it (`gen0`/`gen1`/`gen2`). A gap that is mostly `unaccountedMs` with a `gen2` inside it is a GC pause.
+- `playLoop`, `gc`, `blankFrameSuspects`, `layers`.
+
+The CSV is the full timeline, one row per event:
+`kind,start_ms,duration_ms,id,frame,tick,a,b,c,flags,gen0,gen1,gen2,d,e`. For `play_step`, `a` is
+frames stepped and `b` frames due. For `push`, `a` is markers. For `submit`, `a` is markers and `b` panes.
+For `render`, `a` is panes drawn, `b` layer draws, `c` how many newer submissions the UI thread had
+already made when this one was drawn, `d` markers that passed the floor filter and `e` markers that
+landed inside the pane. `d` and `e` are -1 on every other row, and on a render that did not count them.
+
+The same capture runs interactively too: Diagnostics tab, **2D playback** panel, or Settings →
+Diagnostics → Profiling → *Capture 2D playback timing*.
 
 ## Reading a snapshot programmatically
 
