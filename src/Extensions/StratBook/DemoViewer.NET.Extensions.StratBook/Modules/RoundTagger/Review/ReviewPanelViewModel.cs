@@ -19,12 +19,15 @@ public sealed partial class TagRowViewModel : ObservableObject
     [ObservableProperty]
     private bool _isSelected;
 
-    internal TagRowViewModel(TagInstance instance, int roundStart, int tickRate)
+    // shownRound: the round as the scoreboard counts it; 0 or less shows the tag's round number.
+    internal TagRowViewModel(TagInstance instance, int roundStart, int tickRate, int shownRound = 0)
     {
         Instance = instance;
         int rate = tickRate > 0 ? tickRate : 64;
         Title = instance.Code;
-        RoundText = instance.Round is { } round ? string.Create(CultureInfo.InvariantCulture, $"r{round}") : "";
+        RoundText = instance.Round is { } round
+            ? string.Create(CultureInfo.InvariantCulture, $"r{(shownRound > 0 ? shownRound : round)}")
+            : "";
         ClockText = SuggestionQueueViewModel.Clock(Math.Max(0, instance.FromTick - roundStart) / (double)rate);
         LabelsText = string.Join(", ", instance.Labels.Select(l => $"{l.Group}: {l.Value}"));
         IsMachine = instance.Source == TagSources.Suggested;
@@ -249,7 +252,8 @@ public sealed partial class ReviewPanelViewModel : ObservableObject, IDisposable
         }
 
         int end = round.End ?? (_session.Document?.Clock.LastTick is > 0 and var last ? last : playhead);
-        NewTag(round.Start, end, string.Create(CultureInfo.InvariantCulture, $"New label: round {round.Number}"));
+        NewTag(round.Start, end,
+            string.Create(CultureInfo.InvariantCulture, $"New label: round {_session.ShownRound(round.Number)}"));
     }
 
     /// <summary>A label starting at the playhead, ten seconds long; the user sets the end.</summary>
@@ -443,7 +447,7 @@ public sealed partial class ReviewPanelViewModel : ObservableObject, IDisposable
                  .ThenBy(i => i.Code, StringComparer.Ordinal))
         {
             int roundStart = TagEditorViewModel.RoundBounds(_session.Rounds, instance.FromTick)?.Start ?? 0;
-            TagRowViewModel row = new(instance, roundStart, rate);
+            TagRowViewModel row = new(instance, roundStart, rate, instance.Round is { } r ? _session.ShownRound(r) : 0);
             if (keep == instance.Id)
             {
                 row.IsSelected = true;

@@ -121,6 +121,10 @@ public sealed class TagSession : IDisposable
     /// <summary>The attached demo's path, or null.</summary>
     public string? DemoPath { get; private set; }
 
+    /// <summary>A round of the attached demo as the scoreboard counts it; the round number without Round Facts.</summary>
+    /// <param name="round">The round number.</param>
+    public int ShownRound(int round) => DemoPath is { } path ? _roundFacts.ShownRound(path, round) : round;
+
     /// <summary>
     ///     The attached demo's cached rounds (frame clock), or null without a cache record. The Tag Palette
     ///     clamps a new span by them: the same rows <c>round</c> is derived from, so the two cannot disagree.
