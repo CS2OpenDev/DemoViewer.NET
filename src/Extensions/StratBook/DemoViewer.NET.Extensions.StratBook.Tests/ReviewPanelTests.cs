@@ -39,10 +39,11 @@ public class ReviewPanelTests
     ];
 
     private static async Task<(TagSession Session, ReviewPanelViewModel Panel, List<int> Seeks, Func<int> SetPlayhead)>
-        Panel(int playhead = 12_000)
+        Panel(int playhead = 12_000, IRoundFacts? roundFacts = null)
     {
         TagSession session =
-            new(null, _ => Task.FromResult<IReadOnlyList<LibraryRound>?>(_rounds), () => false, () => Created)
+            new(null, _ => Task.FromResult<IReadOnlyList<LibraryRound>?>(_rounds), () => false, () => Created,
+                roundFacts)
             {
                 AutoSaveDelay = TimeSpan.FromHours(1)
             };
@@ -152,6 +153,28 @@ public class ReviewPanelTests
                 .Because("a delete undoes like any edit");
             await Assert.That(session.Redo()).IsTrue();
             await Assert.That(session.Document!.Instances).IsEmpty();
+        });
+    }
+
+    // On a demo whose round 1 was the knife round, the Labels list and a new round label name rounds as the
+    // scoreboard counts them, and the tag keeps its round number.
+    [Test]
+    public async Task TheLabelsList_NamesTheScoreboardsRound()
+    {
+        await HeadlessSession.RunOnUi(async () =>
+        {
+            (TagSession session, ReviewPanelViewModel panel, _, _) =
+                await Panel(playhead: 12_000, roundFacts: new KnifeFirst());
+            TagInstance tag = Tag("A execute", 11_000, 11_500);
+            session.Apply(new TagDelta.Add(tag));
+            panel.LabelRoundCommand.Execute(null);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(session.Document!.Instances.Single().Round).IsEqualTo(2);
+                await Assert.That(panel.Labels.Single().RoundText).IsEqualTo("r1");
+                await Assert.That(panel.ActiveEditor!.Title).Contains("round 1");
+            }
         });
     }
 
@@ -374,4 +397,24 @@ public class ReviewPanelTests
             await Assert.That(review.Review.MachineLabels.Count).IsEqualTo(2);
             window.Close();
         });
+
+    // Round Facts for a demo whose round 1 was the knife round.
+    private sealed class KnifeFirst : IRoundFacts
+    {
+        public int Schema => RoundFactsRows.CurrentSchema;
+
+        public event Action<string>? Updated
+        {
+            add { }
+            remove { }
+        }
+
+        public RoundFactsRows? TryGet(string demoPath) => null;
+
+        public RoundFacts? RoundAt(string demoPath, int frameClockTick) => null;
+
+        public IReadOnlyList<FactLabel> FactsFor(string demoPath, int round, int? atTick = null) => [];
+
+        public int? MatchRound(string demoPath, int round) => round > 1 ? round - 1 : 0;
+    }
 }
