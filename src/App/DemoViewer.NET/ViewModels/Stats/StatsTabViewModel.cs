@@ -11,6 +11,7 @@ using CS2DemoKit.Analysis.Visibility;
 using CS2DemoKit.Parser;
 using CS2DemoKit.Parser.EntityTracking;
 using DemoViewer.NET.Controls.Stats;
+using DemoViewer.NET.Extensions.Sdk;
 using DemoViewer.NET.Modules.Library;
 using DemoViewer.NET.Services;
 using DemoViewer.NET.Services.Diagnostics;
@@ -42,6 +43,11 @@ public sealed partial class StatsTabViewModel : ObservableObject, IDisposable
 
     private readonly Func<string?, string?> _collisionResolver;
     private readonly Func<string?> _demoPathAccessor;
+
+    // Names rounds the way the scoreboard counts them; null names them by their round number. Read on the
+    // first evaluation, not at construction, since the shell builds this tab before its services settle.
+    private readonly Func<IRoundFacts?>? _roundFactsSource;
+    private IRoundFacts? _roundFacts;
 
     // Optional analyzer options seam (frame window / stride / FOV). null → analyzer defaults over
     // the whole demo (the product path). Tests inject a frame window so the LOS replay covers a
@@ -171,11 +177,15 @@ public sealed partial class StatsTabViewModel : ObservableObject, IDisposable
     ///     visibility compute; null → analyzer defaults over the whole demo (the product path).
     ///     Tests inject a frame window so the LOS replay covers a representative slice.
     /// </param>
+    /// <param name="roundFacts">Names rounds as the scoreboard counts them; null, or a null answer, shows round numbers.</param>
     public StatsTabViewModel(AnalysisViewModel? analysis, Func<string?> demoPathAccessor,
         Func<string?, string?>? collisionResolver = null,
-        VisibilityAnalyzer.Options? visibilityOptions = null)
+        VisibilityAnalyzer.Options? visibilityOptions = null,
+        Func<IRoundFacts?>? roundFacts = null)
     {
         _demoPathAccessor = demoPathAccessor;
+        _roundFactsSource = roundFacts;
+
         _collisionResolver = collisionResolver ?? CollisionSoup.Find;
         _visibilityOptions = visibilityOptions;
         if (analysis is not null)
@@ -288,6 +298,22 @@ public sealed partial class StatsTabViewModel : ObservableObject, IDisposable
 
     /// <summary>Live round numbers available in the round browser.</summary>
     public IReadOnlyList<int> Rounds { get; private set; } = [];
+
+    /// <summary>The round browser's picker entries: <see cref="Rounds" /> named as the scoreboard counts them.</summary>
+    public IReadOnlyList<RoundChoice> RoundChoices { get; private set; } = [];
+
+    /// <summary>The picker entry of <see cref="SelectedRound" />.</summary>
+    public RoundChoice? SelectedRoundChoice
+    {
+        get => RoundChoices.FirstOrDefault(c => c.Round == SelectedRound);
+        set
+        {
+            if (value is not null)
+            {
+                SelectedRound = value.Round;
+            }
+        }
+    }
 
     /// <summary>True when the match scoreboard is the active view.</summary>
     public bool IsMatchView => !IsRoundView && !IsHighlightsView && !IsVisibilityView && !IsExtraTableView;
@@ -449,6 +475,11 @@ public sealed partial class StatsTabViewModel : ObservableObject, IDisposable
     /// <summary>Cancels and releases any in-flight visibility compute (house VM pattern).</summary>
     public void Dispose()
     {
+        if (_roundFacts is not null)
+        {
+            _roundFacts.Updated -= OnRoundFactsUpdated;
+        }
+
         _visibilityCts?.Cancel();
         _visibilityCts?.Dispose();
         _visibilityCts = null;
@@ -489,6 +520,7 @@ public sealed partial class StatsTabViewModel : ObservableObject, IDisposable
         RoundRows = [];
         Highlights = [];
         Rounds = [];
+        RoundChoices = [];
         DetailPlayers = [];
         HasStats = false;
         StatusMessage = "No demo loaded.";
@@ -498,6 +530,8 @@ public sealed partial class StatsTabViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CurrentRows));
         OnPropertyChanged(nameof(Highlights));
         OnPropertyChanged(nameof(Rounds));
+        OnPropertyChanged(nameof(RoundChoices));
+        OnPropertyChanged(nameof(SelectedRoundChoice));
         OnPropertyChanged(nameof(DetailPlayers));
         OnPropertyChanged(nameof(VisibilityRows));
         OnPropertyChanged(nameof(CanComputeVisibility));
@@ -647,7 +681,52 @@ public sealed partial class StatsTabViewModel : ObservableObject, IDisposable
         }
     }
 
-    partial void OnSelectedRoundChanged(int value) => RebuildRoundRows();
+    partial void OnSelectedRoundChanged(int value)
+    {
+        OnPropertyChanged(nameof(SelectedRoundChoice));
+        RebuildRoundRows();
+    }
+
+    // Round Facts land after the evaluation on a first open; rename the loaded demo's rounds when they do.
+    private void OnRoundFactsUpdated(string demoPath)
+    {
+        if (_demoPathAccessor() is { } path && string.Equals(path, demoPath, PathComparer.Comparison))
+        {
+            NameRounds();
+        }
+    }
+
+    // Names the picker entries and the Highlights rows the way the scoreboard counts rounds.
+    private void NameRounds()
+    {
+        if (_roundFacts is null && _roundFactsSource?.Invoke() is { } facts)
+        {
+            _roundFacts = facts;
+            facts.Updated += OnRoundFactsUpdated;
+        }
+
+        RoundChoices = [.. Rounds.Select(r => new RoundChoice(r, RoundName(r)))];
+        OnPropertyChanged(nameof(RoundChoices));
+        OnPropertyChanged(nameof(SelectedRoundChoice));
+
+        Highlights = [.. Highlights.Select(h => h with { RoundLabel = HighlightRow.LabelFor(h.Round, RoundName(h.Round)) })];
+        OnPropertyChanged(nameof(Highlights));
+    }
+
+    /// <summary>
+    ///     A round as the scoreboard counts it: its match round, "demo round N" for a round that is none (warmup,
+    ///     a knife round, a restarted round), or the round number without Round Facts.
+    /// </summary>
+    internal string RoundName(int round)
+    {
+        int? match = _demoPathAccessor() is { } path ? _roundFacts?.MatchRound(path, round) : null;
+        return match switch
+        {
+            > 0 => match.Value.ToString(CultureInfo.InvariantCulture),
+            0 => string.Create(CultureInfo.InvariantCulture, $"demo round {round}"),
+            _ => round.ToString(CultureInfo.InvariantCulture)
+        };
+    }
 
     partial void OnIsRoundViewChanged(bool value)
     {
@@ -815,6 +894,7 @@ public sealed partial class StatsTabViewModel : ObservableObject, IDisposable
                 .Order()
         ];
         OnPropertyChanged(nameof(Rounds));
+        NameRounds();
         SelectedRound = Rounds.Count > 0 ? Rounds[0] : 0;
         RebuildRoundRows();
 
@@ -2015,10 +2095,21 @@ public sealed record HighlightRow(int Round, int Tick, string Chain, string Play
     /// <summary>The row's "Open player overview" entry.</summary>
     public PlayerOverviewEntry PlayerOverview { get; init; } = PlayerOverviewEntry.None;
 
-    /// <summary>"round 7" / "warmup" locator text.</summary>
-    public string RoundLabel => Round > 0
-        ? $"round {Round}"
-        : "warmup";
+    /// <summary>"round 7" / "warmup" locator text; the tab sets it to the scoreboard's count.</summary>
+    public string RoundLabel { get; init; } = LabelFor(Round, Round.ToString(CultureInfo.InvariantCulture));
+
+    /// <summary>The locator text for a round, given its name from <see cref="StatsTabViewModel.RoundName" />.</summary>
+    internal static string LabelFor(int round, string name) =>
+        round <= 0 ? "warmup"
+        : char.IsAsciiDigit(name[0]) ? $"round {name}"
+        : name;
+}
+
+/// <summary>One round browser picker entry: the round number and its name as the scoreboard counts it.</summary>
+public sealed record RoundChoice(int Round, string Label)
+{
+    /// <inheritdoc />
+    public override string ToString() => Label;
 }
 
 /// <summary>One category chip on the Stats sub-rail.</summary>

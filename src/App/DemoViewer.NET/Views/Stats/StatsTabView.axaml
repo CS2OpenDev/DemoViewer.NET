@@ -173,10 +173,10 @@
                                     IsVisible="{Binding IsRoundView}">
                             <Button Content="&#x25C0;" Command="{Binding PrevRoundCommand}"
                                     Classes="statsexport" ToolTip.Tip="Previous round" />
-                            <ComboBox ItemsSource="{Binding Rounds}"
-                                      SelectedItem="{Binding SelectedRound, Mode=TwoWay}"
+                            <ComboBox ItemsSource="{Binding RoundChoices}"
+                                      SelectedItem="{Binding SelectedRoundChoice, Mode=TwoWay}"
                                       MinWidth="72" FontSize="12"
-                                      ToolTip.Tip="Round number" />
+                                      ToolTip.Tip="Round, as the scoreboard counts it" />
                             <Button Content="&#x25B6;" Command="{Binding NextRoundCommand}"
                                     Classes="statsexport" ToolTip.Tip="Next round" />
                         </StackPanel>
