@@ -96,8 +96,8 @@ public class HighlightAddClipsPickerTests
     }
 
     /// <summary>
-    ///     A 4K whose first kill came 30 s before the fourth: the reel reaches back to that first kill, so
-    ///     the estimate has to as well, or the row says ~20s for a clip that renders at ~35s.
+    ///     A 4K whose first kill came 30 s before the fourth: the reel starts a lead-in before that first kill,
+    ///     so the estimate has to as well, or the row says ~20s for a clip that renders at ~50s.
     /// </summary>
     [Test]
     public async Task DurationEstimate_ReachesBackToTheFirstEventOfAMultiEventHighlight()
@@ -120,7 +120,8 @@ public class HighlightAddClipsPickerTests
 
         using (Assert.Multiple())
         {
-            await Assert.That(row.DurationText).IsEqualTo("~35s");
+            // 15s lead-in before the first kill + the 30s sequence + 5s lead-out.
+            await Assert.That(row.DurationText).IsEqualTo("~50s");
             await Assert.That(plain.DurationText).IsEqualTo("~20s");
         }
     }

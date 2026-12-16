@@ -1010,12 +1010,8 @@ public partial class HighlightsTabViewModel : ObservableObject, IWorkspaceTabVie
         CachedHighlightEvent h = selection.Highlight;
         int rate = record.TickRate > 0 ? record.TickRate : 64;
         // Floored at the round start only when the reel is: that option is off by default.
-        int? roundStart = ReelConfig.DontCrossRoundStart
-            ? ClipWindows.RoundStartFor(record.Rounds.ToClipRounds(), h.Tick)
-            : null;
-        (long start, long end) = ClipWindows.Compute(
-            h.Tick, roundStart, rate,
-            ReelConfig.LeadInSeconds, ReelConfig.LeadOutSeconds, record.TickCount, 0, h.ClipStartTick);
+        (long start, long end) = HighlightClipWindow.Compute(
+            record, h, ReelConfig.LeadInSeconds, ReelConfig.LeadOutSeconds, ReelConfig.DontCrossRoundStart);
         string note = RoundFactsRecords.MatchRoundsOf(record.RoundFacts).WithShownRound(h.RenderedTitle, h.RoundNumber);
         return ReviewEntry.Clip(record.Path, (int)start, (int)end, note, ReviewSources.Highlight,
             rate, record.Sha256, new ReviewHighlightRef(h.RulesetId, h.HighlightId, h.Tick, h.PlayerSlot));

@@ -626,11 +626,6 @@ public sealed partial class HighlightReelDialogViewModel : ViewModelBase
         // position-dependent and two identical trays render differently.
         Dictionary<string, int> groupOrder = new(StringComparer.Ordinal);
 
-        int? RoundStart(DemoCacheRecord record, int tick)
-        {
-            return DontCrossRoundStart ? ClipWindows.RoundStartFor(record.Rounds.ToClipRounds(), tick) : null;
-        }
-
         foreach (HighlightSelection sel in _selections)
         {
             DemoCacheRecord record = sel.Record;
@@ -653,9 +648,8 @@ public sealed partial class HighlightReelDialogViewModel : ViewModelBase
 
             // FRAME CLOCK end to end: the plan is DV-side, and the TickOffset shim is applied
             // exactly once by the reel job on its way into CS2 demo-tick space (ReelJobService).
-            (long start, long end) = ClipWindows.Compute(
-                h.Tick, RoundStart(record, h.Tick), rate, LeadInSeconds, LeadOutSeconds,
-                record.TickCount, 0, h.ClipStartTick);
+            (long start, long end) = HighlightClipWindow.Compute(
+                record, h, LeadInSeconds, LeadOutSeconds, DontCrossRoundStart);
             sources.Add(new CandidateSource(
                 new ClipWindows.Candidate(
                     record.Path, sel.PlayerKey, sel.RawPlayerName, h.RoundNumber, start, end,
