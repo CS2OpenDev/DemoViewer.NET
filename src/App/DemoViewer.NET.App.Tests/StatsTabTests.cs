@@ -314,6 +314,73 @@ public class StatsTabTests
         return colors.Count;
     }
 
+    /// <summary>
+    ///     On a demo whose round 1 was the knife round, the round browser names rounds as the scoreboard counts
+    ///     them: round 2 is "1" and the knife round is "demo round 1". Round Facts that land after the evaluation
+    ///     rename them, and without Round Facts the picker shows round numbers.
+    /// </summary>
+    [Test]
+    public async Task RoundBrowser_NamesRoundsAsTheScoreboardCountsThem()
+    {
+        LateKnifeFirst facts = new();
+        StatsTabViewModel vm = new(null, () => "/demos/match.dem", roundFacts: () => facts);
+        (EvaluationResult result, ParsedDemo demo) = BuildScenario();
+        vm.Update(result, demo);
+
+        await Assert.That(vm.RoundChoices.Select(c => c.Label)).IsEquivalentTo(["1", "2"], CollectionOrdering.Matching)
+            .Because("no Round Facts yet, so the round numbers show");
+
+        facts.Land("/demos/other.dem");
+        await Assert.That(vm.RoundChoices.Select(c => c.Label)).IsEquivalentTo(["1", "2"], CollectionOrdering.Matching)
+            .Because("another demo's facts do not rename this one's rounds");
+
+        facts.Land("/demos/match.dem");
+        using (Assert.Multiple())
+        {
+            await Assert.That(vm.RoundChoices.Select(c => c.Label))
+                .IsEquivalentTo(["demo round 1", "1"], CollectionOrdering.Matching);
+            await Assert.That(vm.SelectedRoundChoice?.Label).IsEqualTo("demo round 1");
+        }
+
+        vm.SelectedRoundChoice = vm.RoundChoices[1];
+        using (Assert.Multiple())
+        {
+            await Assert.That(vm.SelectedRound).IsEqualTo(2).Because("the picker still selects by round number");
+            await Assert.That(vm.Rounds).IsEquivalentTo(_expectedRounds, CollectionOrdering.Matching);
+            await Assert.That(new HighlightRow(2, 0, "ACE", "Bob").RoundLabel).IsEqualTo("round 2");
+            await Assert.That(new HighlightRow(0, 0, "ACE", "Bob").RoundLabel).IsEqualTo("warmup");
+            await Assert.That(new HighlightRow(2, 0, "ACE", "Bob") { RoundLabel = HighlightRow.LabelFor(2, "1") }.RoundLabel)
+                .IsEqualTo("round 1");
+            await Assert.That(HighlightRow.LabelFor(1, "demo round 1")).IsEqualTo("demo round 1");
+        }
+    }
+
+    // Round Facts for a demo whose round 1 was the knife round, which arrive when the test lands them.
+    private sealed class LateKnifeFirst : DemoViewer.NET.Extensions.Sdk.IRoundFacts
+    {
+        private readonly HashSet<string> _landed = [];
+
+        public int Schema => DemoViewer.NET.Extensions.Sdk.RoundFactsRows.CurrentSchema;
+
+        public event Action<string>? Updated;
+
+        public void Land(string demoPath)
+        {
+            _landed.Add(demoPath);
+            Updated?.Invoke(demoPath);
+        }
+
+        public DemoViewer.NET.Extensions.Sdk.RoundFactsRows? TryGet(string demoPath) => null;
+
+        public DemoViewer.NET.Extensions.Sdk.RoundFacts? RoundAt(string demoPath, int frameClockTick) => null;
+
+        public IReadOnlyList<DemoViewer.NET.Extensions.Sdk.FactLabel> FactsFor(string demoPath, int round,
+            int? atTick = null) => [];
+
+        public int? MatchRound(string demoPath, int round) =>
+            _landed.Contains(demoPath) ? round > 1 ? round - 1 : 0 : null;
+    }
+
     // ── Synthetic evaluation fixture (mirrors PlayerGameStatsProjectorTests) ──
 
     private sealed class StubNode(string name) : StateNode

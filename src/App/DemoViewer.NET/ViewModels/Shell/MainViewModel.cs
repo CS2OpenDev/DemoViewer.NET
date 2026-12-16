@@ -644,7 +644,10 @@ public partial class MainViewModel : ViewModelBase, IDisposable
 
         // Stats tab: the user-facing scoreboard. Subscribes to the engine's
         // EvaluationCompleted and projects the MetricTables itself; reads (never owns) analysis state.
-        StatsTab = new StatsTabViewModel(Analysis, () => LoadedDemoPath) { CoachSlotsSource = CoachSlotsOf };
+        StatsTab = new StatsTabViewModel(Analysis, () => LoadedDemoPath, roundFacts: () => facts?.RoundFacts)
+        {
+            CoachSlotsSource = CoachSlotsOf
+        };
 
         // Match Overview: the demo landing page shown the instant a demo is opened (before the parse), so a
         // double-click has an immediate visible effect. The shell drives it through the load pipeline; its CTAs
