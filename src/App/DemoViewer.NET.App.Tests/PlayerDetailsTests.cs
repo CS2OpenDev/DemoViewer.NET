@@ -427,6 +427,72 @@ public class PlayerDetailsTests
 
     // Mirrors the engine's round-scoped bool columns (has_kast / opening_kill_round): the
     // projector emits BOOL TRUE for an active BoolNode, not a number or display string.
+    /// <summary>
+    ///     On a demo whose round 1 was the knife round, player details names rounds as the scoreboard counts them
+    ///     once Round Facts land, in the rounds table, the achievement chips and the form strip; before that, and
+    ///     without Round Facts, they show round numbers.
+    /// </summary>
+    [Test]
+    public async Task Panels_NameRoundsAsTheScoreboardCountsThem()
+    {
+        LateKnifeFirst facts = new();
+        StatsTabViewModel vm = new(null, () => "/demos/match.dem", roundFacts: () => facts);
+        (EvaluationResult result, ParsedDemo demo) = BuildScenario();
+        vm.Update(result, demo);
+        vm.OpenPlayerDetailsCommand.Execute(vm.GameRows.Single(r => r.PlayerName == "Alice"));
+        PlayerDetailsViewModel details = vm.PlayerDetails!;
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(details.RoundTableRows.Select(r => r.RoundLabel))
+                .IsEquivalentTo(["1", "2"], CollectionOrdering.Matching);
+            await Assert.That(details.Form.RangeLabel).IsEqualTo("rounds 1–2");
+            await Assert.That(details.Achievements[0].RoundLabel).IsEqualTo("warmup")
+                .Because("the synthetic chain events carry no round number");
+        }
+
+        facts.Land("/demos/match.dem");
+        using (Assert.Multiple())
+        {
+            await Assert.That(details.RoundTableRows.Select(r => r.RoundLabel))
+                .IsEquivalentTo(["demo round 1", "1"], CollectionOrdering.Matching);
+            await Assert.That(details.RoundTableRows.Select(r => r.Round))
+                .IsEquivalentTo([1, 2], CollectionOrdering.Matching).Because("rows still key on the round number");
+            await Assert.That(details.Form.RangeLabel).IsEqualTo("demo round 1 to round 1");
+            await Assert.That(details.Form.PointTooltips[0]).StartsWith("demo round 1:");
+            await Assert.That(details.Form.PointTooltips[1]).StartsWith("r1:");
+            await Assert.That(details.Form.RoundNumbers).IsEquivalentTo([1, 2], CollectionOrdering.Matching);
+            await Assert.That(details.Achievements.Select(a => a.RoundLabel))
+                .IsEquivalentTo(["warmup", "warmup"], CollectionOrdering.Matching).Because("warmup is never renamed");
+        }
+    }
+
+    // Round Facts for a demo whose round 1 was the knife round, which arrive when the test lands them.
+    private sealed class LateKnifeFirst : DemoViewer.NET.Extensions.Sdk.IRoundFacts
+    {
+        private readonly HashSet<string> _landed = [];
+
+        public int Schema => DemoViewer.NET.Extensions.Sdk.RoundFactsRows.CurrentSchema;
+
+        public event Action<string>? Updated;
+
+        public void Land(string demoPath)
+        {
+            _landed.Add(demoPath);
+            Updated?.Invoke(demoPath);
+        }
+
+        public DemoViewer.NET.Extensions.Sdk.RoundFactsRows? TryGet(string demoPath) => null;
+
+        public DemoViewer.NET.Extensions.Sdk.RoundFacts? RoundAt(string demoPath, int frameClockTick) => null;
+
+        public IReadOnlyList<DemoViewer.NET.Extensions.Sdk.FactLabel> FactsFor(string demoPath, int round,
+            int? atTick = null) => [];
+
+        public int? MatchRound(string demoPath, int round) =>
+            _landed.Contains(demoPath) ? round > 1 ? round - 1 : 0 : null;
+    }
+
     private sealed class RoundBoolStubNode(string name) : RoundScopedBoolNode(false)
     {
         public override string Name { get; } = name;
