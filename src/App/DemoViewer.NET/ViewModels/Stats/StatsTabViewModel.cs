@@ -711,6 +711,7 @@ public sealed partial class StatsTabViewModel : ObservableObject, IDisposable
 
         Highlights = [.. Highlights.Select(h => h with { RoundLabel = HighlightRow.LabelFor(h.Round, RoundName(h.Round)) })];
         OnPropertyChanged(nameof(Highlights));
+        PlayerDetails?.NameRounds();
     }
 
     /// <summary>

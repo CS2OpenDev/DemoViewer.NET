@@ -274,6 +274,14 @@ public sealed partial class PlayerDetailsViewModel : ObservableObject
         Section = DetailSection.Rounds;
     }
 
+    /// <summary>Renames rounds in the panels that show them, after Round Facts land for the demo.</summary>
+    internal void NameRounds()
+    {
+        RebuildForm();
+        RebuildAchievements();
+        RebuildRoundsTable();
+    }
+
     // ── Rebuild ───────────────────────────────────────────────────────────────
 
     private void RebuildAll()
@@ -361,7 +369,7 @@ public sealed partial class PlayerDetailsViewModel : ObservableObject
         MetricTable? roundTable = Parent.RoundTable;
         Form = roundTable is null
             ? FormTimelineViewModel.Empty
-            : new FormTimelineViewModel(RoundRowsForSlot(roundTable), roundTable.ValueColumns);
+            : new FormTimelineViewModel(RoundRowsForSlot(roundTable), roundTable.ValueColumns, Parent.RoundName);
         OnPropertyChanged(nameof(Form));
     }
 
@@ -387,7 +395,10 @@ public sealed partial class PlayerDetailsViewModel : ObservableObject
                     row.Dimensions.GetValueOrDefault("round_number") ?? 0, CultureInfo.InvariantCulture);
                 int tick = Convert.ToInt32(
                     row.Dimensions.GetValueOrDefault("tick") ?? 0, CultureInfo.InvariantCulture);
-                items.Add(AchievementItem.From(chain, round, tick));
+                items.Add(AchievementItem.From(chain, round, tick) with
+                {
+                    RoundLabel = HighlightRow.LabelFor(round, Parent.RoundName(round))
+                });
             }
         }
 
@@ -537,7 +548,10 @@ public sealed partial class PlayerDetailsViewModel : ObservableObject
                         row.Values.GetValueOrDefault(key), ColumnCatalogue.Resolve(key)));
             }
 
-            rows.Add(new DetailRoundRow(round, cells, round == SelectedDetailRound));
+            rows.Add(new DetailRoundRow(round, cells, round == SelectedDetailRound)
+            {
+                RoundLabel = Parent.RoundName(round)
+            });
         }
 
         RoundTableColumns = columns;
@@ -636,7 +650,14 @@ public sealed class FormTimelineViewModel
     private const double SlotWidth = 14;
 
     /// <summary>Builds geometry from this player's round rows (already round-ordered).</summary>
-    public FormTimelineViewModel(IReadOnlyList<MetricRow> roundRows, IReadOnlyList<string> valueColumns)
+    /// <param name="roundRows">The player's round rows, in round order.</param>
+    /// <param name="valueColumns">The round table's value columns.</param>
+    /// <param name="roundName">
+    ///     Names a round as the scoreboard counts it (<see cref="StatsTabViewModel.RoundName" />); null names
+    ///     rounds by their round number.
+    /// </param>
+    public FormTimelineViewModel(IReadOnlyList<MetricRow> roundRows, IReadOnlyList<string> valueColumns,
+        Func<int, string>? roundName = null)
     {
         ArgumentNullException.ThrowIfNull(roundRows);
         ArgumentNullException.ThrowIfNull(valueColumns);
@@ -668,8 +689,12 @@ public sealed class FormTimelineViewModel
                 PlayerDetailsViewModel.IsTruthy(row.Values.GetValueOrDefault("FD"))));
         }
 
-        RangeLabel = string.Create(CultureInfo.InvariantCulture,
-            $"rounds {rounds[0].Round}–{rounds[^1].Round}");
+        roundName ??= r => r.ToString(CultureInfo.InvariantCulture);
+        string first = roundName(rounds[0].Round);
+        string last = roundName(rounds[^1].Round);
+        RangeLabel = char.IsAsciiDigit(first[0]) && char.IsAsciiDigit(last[0])
+            ? $"rounds {first}–{last}"
+            : $"{HighlightRow.LabelFor(rounds[0].Round, first)} to {HighlightRow.LabelFor(rounds[^1].Round, last)}";
 
         List<double> killValues = new(rounds.Count);
         List<double> damageValues = new(rounds.Count);
@@ -680,8 +705,9 @@ public sealed class FormTimelineViewModel
         foreach ((int round, double kills, double deaths, double assists, double damage, bool kast,
                      bool fk, bool fd) in rounds)
         {
+            string name = roundName(round);
             string tooltip = string.Create(CultureInfo.InvariantCulture,
-                    $"r{round}: {kills:0.##}K {assists:0.##}A {deaths:0.##}D · {damage:0.##} dmg")
+                    $"{(char.IsAsciiDigit(name[0]) ? "r" + name : name)}: {kills:0.##}K {assists:0.##}A {deaths:0.##}D · {damage:0.##} dmg")
                 + (HasKast ? $" · KAST {(kast ? "✓" : "✗")}" : "");
 
             killValues.Add(kills);
@@ -1020,8 +1046,8 @@ public sealed record DetailRoundColumn(string Key, string Display, double Width,
 /// <summary>One rounds-table row: round number + cells aligned with the column list.</summary>
 public sealed record DetailRoundRow(int Round, IReadOnlyList<StatCell> Cells, bool IsSelected)
 {
-    /// <summary>Round-number cell text.</summary>
-    public string RoundLabel => Round.ToString(CultureInfo.InvariantCulture);
+    /// <summary>Round cell text: the round number, or its name as the scoreboard counts it.</summary>
+    public string RoundLabel { get; init; } = Round.ToString(CultureInfo.InvariantCulture);
 }
 
 /// <summary>One per-opponent directed vision row ("I saw them" / "exposed to them").</summary>

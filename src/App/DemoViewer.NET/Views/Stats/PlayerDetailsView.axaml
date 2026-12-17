@@ -388,7 +388,7 @@
                                                            FontSize="11"
                                                            Foreground="{DynamicResource TextBright}" />
                                             </Border>
-                                            <TextBlock Text="{Binding RoundLabel}" Width="70"
+                                            <TextBlock Text="{Binding RoundLabel}" Width="96"
                                                        Classes="pdKvLabel" VerticalAlignment="Center" />
                                             <TextBlock Text="{Binding Tick, StringFormat='tick {0}'}"
                                                        Classes="pdDim" VerticalAlignment="Center" />
@@ -445,8 +445,8 @@
                             BorderThickness="0 0 0 1"
                             IsVisible="{Binding HasRoundRows}">
                         <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="round" Width="48" Classes="pdHeadCell"
-                                       ToolTip.Tip="Round number" />
+                            <TextBlock Text="round" Width="84" Classes="pdHeadCell"
+                                       ToolTip.Tip="Round, as the scoreboard counts it" />
                             <ItemsControl ItemsSource="{Binding RoundTableColumns}">
                                 <ItemsControl.ItemsPanel>
                                     <ItemsPanelTemplate>
@@ -470,7 +470,7 @@
                             <DataTemplate x:DataType="stats:DetailRoundRow">
                                 <Border Classes="pdRoundRow" Classes.sel="{Binding IsSelected}">
                                     <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="{Binding RoundLabel}" Width="48"
+                                        <TextBlock Text="{Binding RoundLabel}" Width="84"
                                                    Classes="pdKvValue" TextAlignment="Left" />
                                         <ItemsControl ItemsSource="{Binding Cells}">
                                             <ItemsControl.ItemsPanel>
