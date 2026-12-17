@@ -17,9 +17,25 @@ define:
     while: round.bomb.was_planted
     where: "player.team == 3"
 
+  # A kill made while this player is in a 1vN clutch. round.clutch.size is 0 until the player enters
+  # the clutch and holds N from then to round end. It is a where:, not `while: round.alive.in_clutch`,
+  # because the engine records a count's first-event tick through where: but not through a value gate:
+  # a while: in_clutch count would stamp the round's first kill as the clip start.
+  clutch_kill:
+    on: kill
+    match: { enemy: true }
+    where: "round.clutch.size > 0"
+
 stats:
   retake_kills:
     count: ct_retake_kill
+    per: round
+
+  # Read by the clutch highlights only for its first-event tick: a highlight's clip start is the first
+  # event of the count stats its when: reads. Without it a clutch fires at round end with no start, and
+  # the clip shows the last few seconds of the round instead of the clutch.
+  clutch_kills:
+    count: clutch_kill
     per: round
 
   # Per-round clutch-win flags, one per size. `on: round_won` fires for the winning team at round end,
@@ -56,25 +72,25 @@ highlights:
     title: "{player.name} — {retake_kills}-kill retake (round {round.number})"
 
   clutch_1v2:
-    when: clutch_1v2_round
+    when: "clutch_1v2_round && clutch_kills >= 0"   # >= 0: always true, read for the clip start
     per: round
     score: 78
     title: "{player.name} — 1v2 clutch (round {round.number})"
 
   clutch_1v3:
-    when: clutch_1v3_round
+    when: "clutch_1v3_round && clutch_kills >= 0"   # >= 0: always true, read for the clip start
     per: round
     score: 90
     title: "{player.name} — 1v3 CLUTCH (round {round.number})"
 
   clutch_1v4:
-    when: clutch_1v4_round
+    when: "clutch_1v4_round && clutch_kills >= 0"   # >= 0: always true, read for the clip start
     per: round
     score: 97
     title: "{player.name} — 1v4 CLUTCH!! (round {round.number})"
 
   clutch_1v5:
-    when: clutch_1v5_round
+    when: "clutch_1v5_round && clutch_kills >= 0"   # >= 0: always true, read for the clip start
     per: round
     score: 100
     title: "{player.name} — 1v5 ACE CLUTCH!!! (round {round.number})"
