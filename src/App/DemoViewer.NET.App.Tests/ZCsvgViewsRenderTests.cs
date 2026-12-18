@@ -211,6 +211,33 @@ public class ZCsvgViewsRenderTests
         await Assert.That(reelInk).IsGreaterThan(500).Because("the reel chip flyout must render visible content");
     }
 
+    // The FACEIT strip replaces the Off flyout's Enable button: its copy and both actions must render.
+    [Test]
+    public async Task LiveSyncFlyout_FaceitBlock_Renders()
+    {
+        int ink = 0;
+        bool offActionsShown = true;
+        await HeadlessSession.RunOnUi(async () =>
+        {
+            LiveSyncStatusViewModel vm = new(new FakeLiveSync(), null, new PlaybackController(), () => { },
+                isLaunchNoticeAcknowledged: () => true, isFaceitRunning: () => true);
+            await vm.EnableCommand.ExecuteAsync(null);
+            offActionsShown = vm.ShowOffActions;
+
+            Window window = new()
+            {
+                Width = 420, Height = 560, Content = new LiveSyncStatusView { DataContext = vm }
+            };
+            window.Show();
+            ink = RenderInk(window, "csvg-livesync-faceit-block.png");
+            window.Close();
+            vm.Dispose();
+        });
+
+        await Assert.That(offActionsShown).IsFalse();
+        await Assert.That(ink).IsGreaterThan(500).Because("the FACEIT strip must render visible content");
+    }
+
     // ── Shared minimal fakes ──────────────────────────────────────────────────
 
     private sealed class FakeHarvester : IHighlightHarvester

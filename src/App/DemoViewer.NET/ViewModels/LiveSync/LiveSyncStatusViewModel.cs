@@ -41,6 +41,9 @@ public sealed partial class LiveSyncStatusViewModel : ViewModelBase, IDisposable
     private readonly Func<bool>? _isHudGateEnabled;
     private readonly Action? _acknowledgeLaunchNotice;
     private readonly Func<bool>? _isLaunchNoticeAcknowledged;
+
+    // The FACEIT probe (FaceitAntiCheat.IsRunning in the app). Null (tests / capture) = never blocked.
+    private readonly Func<bool>? _isFaceitRunning;
     private readonly ILiveSyncService _liveSync;
     private readonly IModuleContext? _moduleContext;
     private readonly Func<string, Task>? _openDemoInDv;
@@ -61,6 +64,9 @@ public sealed partial class LiveSyncStatusViewModel : ViewModelBase, IDisposable
 
     [ObservableProperty]
     private string? _enableDisabledReason;
+
+    // What "Try again" on the FACEIT strip re-runs: Enable or Reconnect, whichever was blocked.
+    private Func<Task>? _faceitBlockedAction;
 
     private bool _hudActive;
 
@@ -119,7 +125,13 @@ public sealed partial class LiveSyncStatusViewModel : ViewModelBase, IDisposable
 
     /// <summary>The <c>-insecure</c> / install-modification confirm strip is showing (Enable pressed, not yet acknowledged).</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowOffActions))]
     private bool _showLaunchNotice;
+
+    /// <summary>The FACEIT blocking strip is showing: a launch was asked for while FACEIT was running.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowOffActions))]
+    private bool _showFaceitBlock;
 
     // ── Demo-path guard ──
     [ObservableProperty]
@@ -150,12 +162,13 @@ public sealed partial class LiveSyncStatusViewModel : ViewModelBase, IDisposable
     ///     tracks <see cref="ILiveSyncService.StateChanged" /> and the host's demo-reset signal.
     ///     <paramref name="isLaunchNoticeAcknowledged" /> null means never acknowledged, so Enable always asks
     ///     first; <paramref name="acknowledgeLaunchNotice" /> persists "don't show again".
+    ///     <paramref name="isFaceitRunning" /> is checked before every CS2 launch; null never blocks.
     /// </summary>
     public LiveSyncStatusViewModel(
         ILiveSyncService liveSync, IModuleContext? moduleContext, PlaybackController playback, Action openSettings,
         Func<string, Task>? openDemoInDv = null, Func<bool>? isHudGateEnabled = null,
         Func<bool>? isLaunchNoticeAcknowledged = null, Action? acknowledgeLaunchNotice = null,
-        Cs2InstallRecoveryViewModel? installRecovery = null)
+        Cs2InstallRecoveryViewModel? installRecovery = null, Func<bool>? isFaceitRunning = null)
     {
         ArgumentNullException.ThrowIfNull(liveSync);
         ArgumentNullException.ThrowIfNull(playback);
@@ -169,6 +182,7 @@ public sealed partial class LiveSyncStatusViewModel : ViewModelBase, IDisposable
         _isLaunchNoticeAcknowledged = isLaunchNoticeAcknowledged;
         _acknowledgeLaunchNotice = acknowledgeLaunchNotice;
         _installRecovery = installRecovery;
+        _isFaceitRunning = isFaceitRunning;
 
         Chip = new StatusChipViewModel { FlyoutContent = this };
 
@@ -338,13 +352,25 @@ public sealed partial class LiveSyncStatusViewModel : ViewModelBase, IDisposable
     /// <summary>The launch-notice confirm-strip copy.</summary>
     public string LaunchNoticeMessage { get; } = Cs2LaunchNotice.Message;
 
+    /// <summary>The FACEIT blocking-strip copy.</summary>
+    public string FaceitBlockMessage { get; } = FaceitAntiCheat.Message;
+
+    /// <summary>The Off-state Enable / settings buttons show while neither strip has taken their place.</summary>
+    public bool ShowOffActions => !ShowLaunchNotice && !ShowFaceitBlock;
+
     /// <summary>
-    ///     Informed launch (Off state). Until the user has acknowledged the launch notice, this only shows the
-    ///     confirm strip; <see cref="ConfirmLaunchNotice" /> starts the session.
+    ///     Informed launch (Off state). FACEIT running shows the blocking strip and nothing else. Until the user
+    ///     has acknowledged the launch notice, this only shows the confirm strip;
+    ///     <see cref="ConfirmLaunchNotice" /> starts the session.
     /// </summary>
     [RelayCommand(CanExecute = nameof(CanEnable))]
     private Task Enable()
     {
+        if (BlockedByFaceit(Enable))
+        {
+            return Task.CompletedTask;
+        }
+
         if (!(_isLaunchNoticeAcknowledged?.Invoke() ?? false))
         {
             ShowLaunchNotice = true;
@@ -364,12 +390,46 @@ public sealed partial class LiveSyncStatusViewModel : ViewModelBase, IDisposable
             _acknowledgeLaunchNotice?.Invoke();
         }
 
-        return StartSession();
+        // FACEIT may have been started while the notice was up.
+        return BlockedByFaceit(Enable) ? Task.CompletedTask : StartSession();
     }
 
     /// <summary>Launch-notice "Back": dismiss the strip without starting.</summary>
     [RelayCommand]
     private void CancelLaunchNotice() => ShowLaunchNotice = false;
+
+    /// <summary>FACEIT strip "Try again": re-runs the blocked action, which checks for FACEIT again first.</summary>
+    [RelayCommand]
+    private Task RetryFaceit()
+    {
+        Func<Task>? action = _faceitBlockedAction;
+        ShowFaceitBlock = false;
+        _faceitBlockedAction = null;
+        return action?.Invoke() ?? Task.CompletedTask;
+    }
+
+    /// <summary>FACEIT strip "Back": dismiss the strip without launching.</summary>
+    [RelayCommand]
+    private void CancelFaceit()
+    {
+        ShowFaceitBlock = false;
+        _faceitBlockedAction = null;
+    }
+
+    // Shows the FACEIT strip in place of a CS2 launch, remembering what "Try again" should re-run.
+    private bool BlockedByFaceit(Func<Task> retry)
+    {
+        if (!(_isFaceitRunning?.Invoke() ?? false))
+        {
+            return false;
+        }
+
+        AppLog.Cs2LaunchHeldForFaceit(DiagLog, "Live Sync");
+        ShowLaunchNotice = false;
+        _faceitBlockedAction = retry;
+        ShowFaceitBlock = true;
+        return true;
+    }
 
     private async Task StartSession()
     {
@@ -395,6 +455,12 @@ public sealed partial class LiveSyncStatusViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private async Task Reconnect()
     {
+        // Checked before Disable, so a blocked relaunch leaves the faulted session's state as it was.
+        if (BlockedByFaceit(Reconnect))
+        {
+            return;
+        }
+
         try
         {
             await _liveSync.DisableAsync().ConfigureAwait(true);

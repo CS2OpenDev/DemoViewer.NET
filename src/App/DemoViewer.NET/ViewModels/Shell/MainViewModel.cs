@@ -2273,7 +2273,9 @@ public partial class MainViewModel : ViewModelBase, IDisposable
             LoadDemoFromPathAsync, () => IsLiveSyncEnabled,
             () => _settings is not null && Cs2LaunchNotice.IsAcknowledged(_settings.CurrentValue.LiveSync),
             () => _settingsService?.Write(s => s.LiveSync.LaunchNoticeAcknowledged = true),
-            Cs2InstallRecovery);
+            Cs2InstallRecovery,
+            // FACEIT's anti-cheat refuses to let anything start cs2.exe; Enable asks the user to quit it.
+            FaceitAntiCheat.IsRunning);
 
         // Wire the 2D-tab CS2 indicator: the status VM IS the ILiveSyncHudState projection. Set once
         // (never cleared): the projection folds the chrome.livesync gate into its own IsActive, so a gate

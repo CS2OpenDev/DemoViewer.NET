@@ -1276,7 +1276,10 @@ public class App : Application
                 // probe ONLY here. The VM's null default keeps pure-VM tests machine-independent.
                 FfmpegDependency.Locate,
                 // The tray is a client of the Review Queue: what it stages is queued there.
-                sp.GetRequiredService<ReviewQueue>())
+                sp.GetRequiredService<ReviewQueue>(),
+                // FACEIT's anti-cheat refuses to let anything start cs2.exe, so Generate asks the user to
+                // quit it instead of failing on the launch. Real probe ONLY here, like ffmpeg above.
+                FaceitAntiCheat.IsRunning)
             {
                 // The same reel job instance the status-strip chip is bound to.
                 JobStatus = Shell().ReelJobStatus,

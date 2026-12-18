@@ -362,6 +362,98 @@ public class LiveSyncStatusViewModelTests
         await Assert.That(svc.EnableCount).IsEqualTo(2);
     }
 
+    // FACEIT's anti-cheat refuses to let anything start cs2.exe, so Enable shows the FACEIT strip instead of
+    // launching, and ahead of the -insecure notice: there is no point reading that before the block is gone.
+    [Test]
+    public async Task Enable_WhileFaceitRuns_ShowsFaceitBlock_AndDoesNotStart()
+    {
+        FakeLiveSync svc = new();
+        bool faceit = true;
+        LiveSyncStatusViewModel vm = new(svc, null, new PlaybackController(), () => { },
+            isLaunchNoticeAcknowledged: () => true, isFaceitRunning: () => faceit);
+
+        await vm.EnableCommand.ExecuteAsync(null);
+        await Assert.That(vm.ShowFaceitBlock).IsTrue();
+        await Assert.That(vm.ShowLaunchNotice).IsFalse();
+        await Assert.That(vm.ShowOffActions).IsFalse().Because("the strip takes the Enable button's place");
+        await Assert.That(svc.EnableCount).IsEqualTo(0);
+
+        await vm.RetryFaceitCommand.ExecuteAsync(null);
+        await Assert.That(vm.ShowFaceitBlock).IsTrue().Because("FACEIT is still running");
+        await Assert.That(svc.EnableCount).IsEqualTo(0);
+
+        faceit = false;
+        await vm.RetryFaceitCommand.ExecuteAsync(null);
+        await Assert.That(vm.ShowFaceitBlock).IsFalse();
+        await Assert.That(vm.ShowOffActions).IsTrue();
+        await Assert.That(svc.EnableCount).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task FaceitBlock_Back_DismissesWithoutStarting()
+    {
+        FakeLiveSync svc = new();
+        LiveSyncStatusViewModel vm = new(svc, null, new PlaybackController(), () => { },
+            isLaunchNoticeAcknowledged: () => true, isFaceitRunning: () => true);
+
+        await vm.EnableCommand.ExecuteAsync(null);
+        vm.CancelFaceitCommand.Execute(null);
+
+        await Assert.That(vm.ShowFaceitBlock).IsFalse();
+        await Assert.That(vm.ShowOffActions).IsTrue();
+        await Assert.That(svc.EnableCount).IsEqualTo(0);
+    }
+
+    // FACEIT started while the -insecure notice was up still stops the launch at Continue.
+    [Test]
+    public async Task ConfirmLaunchNotice_WhileFaceitRuns_ShowsFaceitBlock()
+    {
+        FakeLiveSync svc = new();
+        bool faceit = false;
+        LiveSyncStatusViewModel vm = new(svc, null, new PlaybackController(), () => { },
+            isFaceitRunning: () => faceit);
+
+        await vm.EnableCommand.ExecuteAsync(null);
+        await Assert.That(vm.ShowLaunchNotice).IsTrue();
+
+        faceit = true;
+        await vm.ConfirmLaunchNoticeCommand.ExecuteAsync(null);
+        await Assert.That(vm.ShowFaceitBlock).IsTrue();
+        await Assert.That(svc.EnableCount).IsEqualTo(0);
+    }
+
+    // Reconnect relaunches CS2, so it is held too, before Disable: a blocked relaunch must not tear down
+    // the faulted session's state for nothing. Try again re-runs Reconnect, not Enable.
+    [Test]
+    public async Task Reconnect_WhileFaceitRuns_ShowsFaceitBlock_AndRetryReconnects()
+    {
+        FakeLiveSync svc = new();
+        bool faceit = true;
+        LiveSyncStatusViewModel vm = new(svc, null, new PlaybackController(), () => { },
+            isFaceitRunning: () => faceit);
+        svc.Raise(new LiveSyncState(LiveSyncStateKind.Faulted, "Disconnected — CS2 quit."));
+
+        await vm.ReconnectCommand.ExecuteAsync(null);
+        await Assert.That(vm.ShowFaceitBlock).IsTrue();
+        await Assert.That(svc.DisableCount).IsEqualTo(0);
+        await Assert.That(svc.EnableCount).IsEqualTo(0);
+
+        faceit = false;
+        await vm.RetryFaceitCommand.ExecuteAsync(null);
+        await Assert.That(vm.ShowFaceitBlock).IsFalse();
+        await Assert.That(svc.DisableCount).IsEqualTo(1);
+        await Assert.That(svc.EnableCount).IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments("faceit", true)]
+    [Arguments("FACEITClient", true)]
+    [Arguments("faceitservice", true)]
+    [Arguments("cs2", false)]
+    [Arguments("faceit_helper", false)]
+    public async Task FaceitProcessNames_AreRecognised(string processName, bool expected) =>
+        await Assert.That(FaceitAntiCheat.IsFaceitProcessName(processName)).IsEqualTo(expected);
+
     // The remote demo path arrives over the unauthenticated localhost gRPC stream, so any local process can
     // name it. Opening a share or device path would authenticate to a host the sender chose.
     [Test]
@@ -488,7 +580,14 @@ public class LiveSyncStatusViewModelTests
             return Task.CompletedTask;
         }
 
-        public Task DisableAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public int DisableCount { get; private set; }
+
+        public Task DisableAsync(CancellationToken cancellationToken = default)
+        {
+            DisableCount++;
+            return Task.CompletedTask;
+        }
+
         public Task ResyncAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
 
         public Task<bool> VerifyMomentAsync(int frameClockTick, int preRollTicks = 192, int postRollTicks = 64,

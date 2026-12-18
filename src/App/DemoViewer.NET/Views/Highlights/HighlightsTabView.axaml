@@ -169,6 +169,27 @@
                     </StackPanel>
                 </Border>
 
+                <!-- FACEIT block: its anti-cheat refuses to let anything start cs2.exe, so Generate stops here
+                 until FACEIT is quit. Checked before the launch notice; "Try again" re-runs Generate. -->
+                <Border IsVisible="{Binding ReelConfig.ShowFaceitBlock}" Background="{DynamicResource CardBg}"
+                        BorderBrush="{DynamicResource AccentCaution}" BorderThickness="1" CornerRadius="6"
+                        Padding="12 10">
+                    <StackPanel Spacing="10">
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                            <TextBlock Grid.Column="0" Text="⚠" Foreground="{DynamicResource AccentCaution}"
+                                       FontSize="13" VerticalAlignment="Top" Margin="0 1 0 0" />
+                            <TextBlock Grid.Column="1" Text="{Binding ReelConfig.FaceitBlockMessage}"
+                                       Foreground="{DynamicResource TextValue}" FontSize="12" TextWrapping="Wrap" />
+                        </Grid>
+                        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                            <Button Content="Back" Classes="ghost" Padding="14 5"
+                                    Command="{Binding ReelConfig.CancelFaceitCommand}" />
+                            <Button Content="Try again" Classes="primary" Padding="14 5"
+                                    Command="{Binding ReelConfig.RetryFaceitCommand}" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
                 <!-- Launch notice: CSVG starts CS2 with -insecure and patches the install. Asked before the
                  interlock, and skipped once the user ticks "don't show again" (LiveSync.LaunchNoticeAcknowledged). -->
                 <Border IsVisible="{Binding ReelConfig.ShowLaunchNotice}" Background="{DynamicResource CardBg}"

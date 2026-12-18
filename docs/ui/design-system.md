@@ -1552,6 +1552,14 @@ VMs, both `ViewModelBase` (ViewLocator-resolved), both fully token-driven: **zer
     exactly one of `Crf`/`VideoBitrate` (mirrors `Cs2Compilation`). **SteamId → `long.TryParse` (0 on fail).**
   - **§9 interlock = an in-dialog confirm strip** (no toast system): Generate with a live session shows the
     verbatim §9 copy + Continue/Back; Continue starts. The strip is UX-only: the engine performs the suspend.
+  - **FACEIT block = the same strip idiom, ahead of everything else.** FACEIT's anti-cheat driver refuses to let
+    any process start an executable named `cs2.exe` (CreateProcess access denied, whatever the path), and CSVG
+    then fails with .NET's misleading "target file or working directory doesn't exist". So real Generate, Live
+    Sync Enable and Reconnect first probe `FaceitAntiCheat.IsRunning` (the `faceit`, `faceitclient` and
+    `faceitservice` processes) and show a Back / Try again strip instead of launching. Try again re-runs the
+    blocked action. A dry run is never blocked. In the Live Sync flyout the strip sits above the per-state
+    sections, because Reconnect raises it from Faulted. The probe is wired only in the app: a null probe (tests,
+    capture) never blocks.
 - **`ReelJobStatusViewModel`** (mirrors `LiveSyncStatusViewModel`): owns a `StatusChipViewModel Chip`
   (`FlyoutContent = this`), maps `ReelJobStatus` → dot/label + the flyout's per-clip list + Cancel/Retry/Dismiss.
   The shell (`MainViewModel.AttachReelJob`) reconciles the chip into `Chips` while the job runs **or** a

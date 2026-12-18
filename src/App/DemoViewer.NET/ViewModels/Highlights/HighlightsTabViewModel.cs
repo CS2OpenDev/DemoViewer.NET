@@ -158,6 +158,10 @@ public partial class HighlightsTabViewModel : ObservableObject, IWorkspaceTabVie
     ///     The shared Review Queue the tray stages into. Null (tests, capture) gives the tray a private
     ///     session-only queue, which behaves exactly as the tray always did.
     /// </param>
+    /// <param name="isFaceitRunning">
+    ///     FACEIT probe for Generate (the App passes <see cref="FaceitAntiCheat.IsRunning" />). Null (tests,
+    ///     capture) never blocks.
+    /// </param>
     public HighlightsTabViewModel(
         DemoCacheStore demoCache,
         HighlightScanService scanner,
@@ -169,7 +173,8 @@ public partial class HighlightsTabViewModel : ObservableObject, IWorkspaceTabVie
         Func<string, bool>? fileExists = null,
         IFeatureGate? featureGate = null,
         Func<FfmpegStatus>? ffmpegLocator = null,
-        ReviewQueue? reviewQueue = null)
+        ReviewQueue? reviewQueue = null,
+        Func<bool>? isFaceitRunning = null)
     {
         _demoCache = demoCache;
         _queue = reviewQueue ?? new ReviewQueue(null);
@@ -183,7 +188,8 @@ public partial class HighlightsTabViewModel : ObservableObject, IWorkspaceTabVie
             settingsService is null ? null : settingsService.Write,
             isLiveSyncSessionActive, dryRunOnly, fileExists,
             ffmpegLocator,
-            settings is null ? null : () => Cs2LaunchNotice.IsAcknowledged(settings.CurrentValue.LiveSync))
+            settings is null ? null : () => Cs2LaunchNotice.IsAcknowledged(settings.CurrentValue.LiveSync),
+            isFaceitRunning)
         {
             Tray = this
         };

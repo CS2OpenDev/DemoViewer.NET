@@ -183,6 +183,11 @@ internal static partial class AppLog
         Message = "Settings could not be saved to {path}: {problem}")]
     public static partial void SettingsWriteFailed(ILogger logger, string path, string problem);
 
+    /// <summary>A Live Sync or Reels launch was held because FACEIT, whose anti-cheat blocks starting cs2.exe, is running.</summary>
+    [LoggerMessage(EventId = 45, Level = LogLevel.Information,
+        Message = "{surface} did not launch CS2: FACEIT is running, and its anti-cheat blocks starting cs2.exe")]
+    public static partial void Cs2LaunchHeldForFaceit(ILogger logger, string surface);
+
     /// <summary>
     ///     An entry an older build left in the extension's cache folder could not be moved into the folder the
     ///     extension is handed now. It stays where it is and the extension reads it as absent until it moves.
