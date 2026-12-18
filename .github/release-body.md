@@ -1,43 +1,58 @@
-## What's new in 0.11.0
+## What's new in 0.12.0
 
-Carry your analysis between computers, a Scouting Report for the teams you play, and first-party
-extensions you can install and remove from Settings.
+Demos from the November 2026 game update play again in 2D, round numbers match the scoreboard on pro and
+FACEIT demos, smoother 2D playback, and better reel clips.
 
-**Move your library between computers.** Settings > Data transfer has **Export…** and **Import…**.
-Analyse your demos on the computer with the fast connection to your demo storage, export to a
-portable drive, and import on your laptop: the stats, highlights, round facts, annotations and
-review clips come with them, so nothing is analysed again. Pick every demo or choose them by
-search, map or team, and decide whether to copy the `.dem` files too. Your Strat Book library
-travels as well (strats with their history, teams, lineups and clips, notes, tags, veto history and
-team ranks) and merges with what is already there. When both computers changed the same thing,
-**Keep mine** is the default, with **Take imported** and **Keep both** available. A strat edited on
-one computer and synced back and forth fast-forwards instead of conflicting. The export only reads
-from your library; it never changes it. Both computers need to run the same version of the app.
+**Demos recorded after the November 2026 game update work in 2D.** The update changed how the game writes
+some of its values, and players and objects stopped moving in 2D playback partway through these demos. The
+analysis engine moves to CS2DemoKit 0.15.1, which reads them.
 
-**The Scouting Report replaces the Opponent Dossier.** One page per opponent: record, ranks and
-head-to-head, the roster and map pool, then the map in view with a CT/T switch and a buy filter.
-Toggle layers onto the map (setups, AWP routes, opening duels, utility, retakes and saves, plants,
-lurks, rotations and detected strats) and hover or click a mark to see what it is and the rounds
-behind it. Every number opens its rounds in Review. Star what matters and export a one-pager or the
-full report as HTML or Markdown. Your Dossier notes and review clips carry over.
+**Round numbers match the scoreboard.** Pro and FACEIT demos open with warmup, a knife round and a second
+warmup, and the app counted those, so round labels ran one or two rounds ahead of the scoreboard. Rounds are
+now named as the scoreboard counts them across the app: the Stats tab and player details, highlight titles,
+reels, Match Overview, Player Overview, the 2D round bands, timeline and export range, and in the Strat
+Book the Scouting Report, Situations, strats, Suggested Tags, the Round Tagger, the Utility Book and the
+Matrix. A warmup or knife round reads "demo round N". The Matrix's round filters leave them out.
 
-**Install first-party extensions the app doesn't ship.** Settings lists **Available extensions** with
-Install, and installed ones get Update and Remove. Signed updates can be staged automatically at
-launch; turn that off with the new extension auto-update toggle.
+**Smoother 2D playback.** Playback ran at about 87% speed on Windows and hitched several times a second. It
+now keeps real time at every speed, players move along their path instead of surging between samples, and
+tokens no longer vanish for a frame. Background analysis waits while a demo plays, which removes the
+remaining hitches; turn that off with **Pause while a demo plays** in Settings. A new **2D playback** panel in
+Diagnostics records a playback session and reports its frame timings.
 
-**Fixes.** Switching away from the 2D map with unsaved drawings no longer hangs the app. The game
-clock in 2D video exports matches the live view on GOTV demos. Round scores are right for demos that
-start recording after round 1 and for matches where a backup restore took a round back. Grenades
-thrown by a player who dies mid-throw keep their thrower. Map floors read Upper and Lower.
+**Better reel clips.** A multi-kill clip opens with your reels lead-in before its first kill instead of on
+it. Clutch clips start at the first kill of the clutch rather than in the last seconds of the round, and a
+player who wins clutches in consecutive rounds gets a clip for each. Highlights are scanned again once
+after updating so existing demos pick this up.
 
-**For extension authors.** The extension SDK is 2.3, built against CS2DemoKit 0.15.0. 2.2 adds
-`FollowPlayer`, scoped Player Overview links, previous ids for renamed features and tabs, and game
-providers for collectors. 2.3 adds data portability so an extension's stores can travel with Data
-transfer (`StoreDescriptor.Portability`, `IExtensionDataPortability`, `DataImported`). The Strat
-Book requires host 2.3.
+**FACEIT.** The FACEIT anti-cheat stops CS2 from starting while it runs, so Live Sync and reels used to fail
+with an access error. They now say FACEIT is running and wait until you close it.
+
+**Fixes.** A review of the whole codebase fixed over 300 defects. Among the ones you may notice:
+
+- Bookmarks are saved per demo. Bookmarks from earlier versions can't be matched to a demo, and the
+  Bookmarks flyout says how many were left behind.
+- Starting DemoViewer while it runs brings the open window forward, and a `.dem` you open goes to it.
+- A settings save blocked by antivirus or a sync client retries instead of failing.
+- Library export refuses a folder that already has files in it, and never deletes from it.
+- A time zone or daylight saving change no longer re-analyses the whole library.
+- A damaged annotation file is set aside and reported instead of being overwritten.
+- The 2D view keeps the floor you picked across tab switches.
+- GIF exports too large to buffer are refused up front, with a suggestion.
+- The Rule Workbench refuses Save As over another ruleset and keeps unsaved edits per file.
+- Turning Live Sync off stops a running session.
+- A staged extension update that fails to load is removed at the next start.
+
+**For extension authors.** The extension SDK is 2.4, built against CS2DemoKit 0.15.1. It adds
+`IRoundFacts.MatchRound` and `RoundNumbers.ShownRound` for showing the scoreboard's round, and
+`MarkerSmoothing.Interpolate` for markers in a scene. The Strat Book requires host 2.4.
 
 <details>
-<summary>What was new in 0.10.0 and earlier</summary>
+<summary>What was new in 0.11.0 and earlier</summary>
+
+**0.11.0** brought Data transfer, which moves a library's analysis and your Strat Book between computers;
+the Scouting Report, one page per opponent with map layers and exports, in place of the Opponent Dossier;
+and first-party extensions you can install, update and remove from Settings.
 
 **0.10.0** brought Theme Customization, with your own copies of any theme and a live preview; a
 warning before Live Sync or Reels launch CS2 with `-insecure`, and a restore banner on every profile
@@ -115,8 +130,10 @@ Download the one installer for your platform. Nothing else is required:
 
 Each installer is **self-contained**: it bundles the .NET runtime **and** the map assets, so a single download has everything.
 
-This build is **unsigned** (signing is planned):
-- **macOS**: right-click the app → **Open** on first launch.
+The macOS build is signed and notarized. The Windows and Linux builds are **unsigned** (signing is planned):
 - **Windows**: at the SmartScreen prompt, click **More info → Run anyway**.
+
+Every asset is listed in `SHA256SUMS` and carries a build provenance attestation:
+`gh attestation verify <file> --repo CS2OpenDev/DemoViewer.NET`.
 
 > The `.nupkg`, `RELEASES*`, and `releases.*.json` files below are what the in-app updater reads; you don't need to download them by hand.
