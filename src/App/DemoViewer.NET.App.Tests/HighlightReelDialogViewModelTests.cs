@@ -62,7 +62,8 @@ public class HighlightReelDialogViewModelTests
         bool demosExist = true,
         bool liveSyncActive = false,
         Action<Action<AppSettings>>? persist = null,
-        bool noticeAcknowledged = true)
+        bool noticeAcknowledged = true,
+        Func<bool>? isFaceitRunning = null)
     {
         job = new FakeReelJob();
         HighlightsSettings d = defaults ?? new HighlightsSettings { ReelOutputDirectory = "/out/reels" };
@@ -70,7 +71,8 @@ public class HighlightReelDialogViewModelTests
             selections, d, job, persist,
             () => liveSyncActive, dryRunOnly,
             _ => demosExist,
-            isLaunchNoticeAcknowledged: () => noticeAcknowledged);
+            isLaunchNoticeAcknowledged: () => noticeAcknowledged,
+            isFaceitRunning: isFaceitRunning);
     }
 
     // (a) two overlapping highlights for the same (demo, player, round) coalesce into ONE clip whose
@@ -499,6 +501,73 @@ public class HighlightReelDialogViewModelTests
         await Assert.That(job.StartCount).IsEqualTo(0);
 
         vm.ConfirmInterlockCommand.Execute(null);
+        await Assert.That(job.StartCount).IsEqualTo(1);
+    }
+
+    // FACEIT's anti-cheat refuses to let anything start cs2.exe: Generate shows the FACEIT strip, ahead of the
+    // notice and the interlock, and starts nothing until a Try again finds FACEIT gone.
+    [Test]
+    public async Task Faceit_BlocksGenerate_UntilItIsGone()
+    {
+        bool faceit = true;
+        bool closed = false;
+        HighlightReelDialogViewModel vm = New([Sel("/d/a.dem", "10", "p", 7, 5000, "A")], out FakeReelJob job,
+            liveSyncActive: true, noticeAcknowledged: false, isFaceitRunning: () => faceit);
+        vm.Closed += (_, _) => closed = true;
+
+        vm.GenerateCommand.Execute(null);
+        await Assert.That(vm.ShowFaceitBlock).IsTrue();
+        await Assert.That(vm.ShowLaunchNotice).IsFalse();
+        await Assert.That(vm.ShowInterlockConfirm).IsFalse();
+        await Assert.That(job.StartCount).IsEqualTo(0);
+
+        vm.RetryFaceitCommand.Execute(null);
+        await Assert.That(vm.ShowFaceitBlock).IsTrue().Because("FACEIT is still running");
+
+        faceit = false;
+        vm.RetryFaceitCommand.Execute(null);
+        await Assert.That(vm.ShowFaceitBlock).IsFalse();
+        await Assert.That(vm.ShowLaunchNotice).IsTrue().Because("the usual consent still follows");
+
+        vm.ConfirmLaunchNoticeCommand.Execute(null);
+        vm.ConfirmInterlockCommand.Execute(null);
+        await Assert.That(job.StartCount).IsEqualTo(1);
+        await Assert.That(closed).IsTrue();
+    }
+
+    // FACEIT started while the interlock strip was up still stops the launch at Continue; Back then forgets
+    // the consent given on the way, so the next Generate asks again.
+    [Test]
+    public async Task Faceit_StartedDuringInterlock_BlocksContinue_AndBackClearsConsent()
+    {
+        bool faceit = false;
+        HighlightReelDialogViewModel vm = New([Sel("/d/a.dem", "10", "p", 7, 5000, "A")], out FakeReelJob job,
+            liveSyncActive: true, isFaceitRunning: () => faceit);
+
+        vm.GenerateCommand.Execute(null);
+        await Assert.That(vm.ShowInterlockConfirm).IsTrue();
+
+        faceit = true;
+        vm.ConfirmInterlockCommand.Execute(null);
+        await Assert.That(vm.ShowFaceitBlock).IsTrue();
+        await Assert.That(job.StartCount).IsEqualTo(0);
+
+        vm.CancelFaceitCommand.Execute(null);
+        faceit = false;
+        vm.GenerateCommand.Execute(null);
+        await Assert.That(vm.ShowInterlockConfirm).IsTrue().Because("Back is not a standing consent");
+        await Assert.That(job.StartCount).IsEqualTo(0);
+    }
+
+    // A dry run never launches CS2, so FACEIT does not stop it.
+    [Test]
+    public async Task Faceit_DoesNotBlockADryRun()
+    {
+        HighlightReelDialogViewModel vm = New([Sel("/d/a.dem", "10", "p", 7, 5000, "A")], out FakeReelJob job,
+            dryRunOnly: true, isFaceitRunning: () => true);
+
+        vm.GenerateCommand.Execute(null);
+        await Assert.That(vm.ShowFaceitBlock).IsFalse();
         await Assert.That(job.StartCount).IsEqualTo(1);
     }
 

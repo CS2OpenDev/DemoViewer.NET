@@ -158,6 +158,10 @@ public partial class HighlightsTabViewModel : ObservableObject, IWorkspaceTabVie
     ///     The shared Review Queue the tray stages into. Null (tests, capture) gives the tray a private
     ///     session-only queue, which behaves exactly as the tray always did.
     /// </param>
+    /// <param name="isFaceitRunning">
+    ///     FACEIT probe for Generate (the App passes <see cref="FaceitAntiCheat.IsRunning" />). Null (tests,
+    ///     capture) never blocks.
+    /// </param>
     public HighlightsTabViewModel(
         DemoCacheStore demoCache,
         HighlightScanService scanner,
@@ -169,7 +173,8 @@ public partial class HighlightsTabViewModel : ObservableObject, IWorkspaceTabVie
         Func<string, bool>? fileExists = null,
         IFeatureGate? featureGate = null,
         Func<FfmpegStatus>? ffmpegLocator = null,
-        ReviewQueue? reviewQueue = null)
+        ReviewQueue? reviewQueue = null,
+        Func<bool>? isFaceitRunning = null)
     {
         _demoCache = demoCache;
         _queue = reviewQueue ?? new ReviewQueue(null);
@@ -183,7 +188,8 @@ public partial class HighlightsTabViewModel : ObservableObject, IWorkspaceTabVie
             settingsService is null ? null : settingsService.Write,
             isLiveSyncSessionActive, dryRunOnly, fileExists,
             ffmpegLocator,
-            settings is null ? null : () => Cs2LaunchNotice.IsAcknowledged(settings.CurrentValue.LiveSync))
+            settings is null ? null : () => Cs2LaunchNotice.IsAcknowledged(settings.CurrentValue.LiveSync),
+            isFaceitRunning)
         {
             Tray = this
         };
@@ -1010,12 +1016,8 @@ public partial class HighlightsTabViewModel : ObservableObject, IWorkspaceTabVie
         CachedHighlightEvent h = selection.Highlight;
         int rate = record.TickRate > 0 ? record.TickRate : 64;
         // Floored at the round start only when the reel is: that option is off by default.
-        int? roundStart = ReelConfig.DontCrossRoundStart
-            ? ClipWindows.RoundStartFor(record.Rounds.ToClipRounds(), h.Tick)
-            : null;
-        (long start, long end) = ClipWindows.Compute(
-            h.Tick, roundStart, rate,
-            ReelConfig.LeadInSeconds, ReelConfig.LeadOutSeconds, record.TickCount, 0, h.ClipStartTick);
+        (long start, long end) = HighlightClipWindow.Compute(
+            record, h, ReelConfig.LeadInSeconds, ReelConfig.LeadOutSeconds, ReelConfig.DontCrossRoundStart);
         string note = RoundFactsRecords.MatchRoundsOf(record.RoundFacts).WithShownRound(h.RenderedTitle, h.RoundNumber);
         return ReviewEntry.Clip(record.Path, (int)start, (int)end, note, ReviewSources.Highlight,
             rate, record.Sha256, new ReviewHighlightRef(h.RulesetId, h.HighlightId, h.Tick, h.PlayerSlot));

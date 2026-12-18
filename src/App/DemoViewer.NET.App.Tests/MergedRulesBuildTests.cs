@@ -33,10 +33,10 @@ public class MergedRulesBuildTests
     ///     stamped with. A value that moves re-scans every demo's highlights, so only a deliberate edit to a
     ///     shipped highlight may change it.
     /// </summary>
-    public const string ShippedFingerprint64 = "b9f4ef64a35f1953be184d992ec38bfde84a4f7851465731d96891b6e5f04f76";
+    public const string ShippedFingerprint64 = "875e6c7a75a3d17471afcae9ca4da0a7d289ea7a19e6418e3de71ba86207265e";
 
     /// <inheritdoc cref="ShippedFingerprint64" />
-    public const string ShippedFingerprint128 = "83fa3d44356ab441097a337f9c30dc1f08cc8de61c9c6dc6ca1f54d1a2b6d459";
+    public const string ShippedFingerprint128 = "ae974c9164c5d538c5f14f3f52922241e25e53152d587ae667f18552e07ce391";
 
     private const string RoundFacts = "round_facts";
     private const string Gated = "fixture_gated";

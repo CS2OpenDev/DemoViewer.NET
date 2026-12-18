@@ -620,11 +620,8 @@ public sealed partial class AddClipsRowViewModel : ObservableObject
         // so the "~20s" a user reads here is the duration they get, not a nominal lead-in + lead-out sum
         // that ignores the round-start floor and the demo-end clamp.
         int rate = record.TickRate > 0 ? record.TickRate : 64;
-        int? roundStart = dontCrossRoundStart
-            ? ClipWindows.RoundStartFor(record.Rounds.ToClipRounds(), highlight.Tick)
-            : null;
-        (long start, long end) = ClipWindows.Compute(highlight.Tick, roundStart, rate,
-            leadInSeconds, leadOutSeconds, record.TickCount, 0, highlight.ClipStartTick);
+        (long start, long end) = HighlightClipWindow.Compute(record, highlight, leadInSeconds, leadOutSeconds,
+            dontCrossRoundStart);
         DurationText = $"~{Math.Max(0, end - start) / (double)rate:0.#}s";
     }
 

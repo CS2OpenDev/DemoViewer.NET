@@ -6,12 +6,15 @@ using Avalonia.Platform.Storage;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using CS2DemoKit.Analysis.Clips;
+using CS2DemoKit.Analysis.Diagnostics;
 using DemoViewer.NET.Configuration;
 using DemoViewer.NET.Modules.Library;
 using DemoViewer.NET.Services.DemoCache;
 using DemoViewer.NET.Services.Facts;
 using DemoViewer.NET.Services.Dependencies;
 using DemoViewer.NET.Services.LiveSync;
+using DemoViewer.NET.ViewModels.Diagnostics;
+using Microsoft.Extensions.Logging;
 
 #endregion
 
@@ -79,6 +82,7 @@ public sealed partial class HighlightReelDialogViewModel : ViewModelBase
     // composition root passes FfmpegDependency.Locate.
     private readonly Func<FfmpegStatus>? _ffmpegLocator;
     private readonly Func<string, bool> _fileExists;
+    private readonly Func<bool>? _isFaceitRunning;
     private readonly Func<bool>? _isLaunchNoticeAcknowledged;
     private readonly Func<bool>? _isLiveSyncSessionActive;
     private readonly Action<Action<AppSettings>>? _persistDefaults;
@@ -136,6 +140,10 @@ public sealed partial class HighlightReelDialogViewModel : ViewModelBase
     /// <summary>The <c>-insecure</c> / install-modification confirm strip is showing (Generate pressed, not yet acknowledged).</summary>
     [ObservableProperty]
     private bool _showLaunchNotice;
+
+    /// <summary>The FACEIT blocking strip is showing: Generate was pressed while FACEIT was running.</summary>
+    [ObservableProperty]
+    private bool _showFaceitBlock;
 
     /// <summary>
     ///     Whether the ENCODING section is offered. The <c>highlights.encoding</c> SubFeature
@@ -245,6 +253,10 @@ public sealed partial class HighlightReelDialogViewModel : ViewModelBase
     ///     True when the <see cref="Cs2LaunchNotice" /> strip can be skipped. Null = never acknowledged, so a host
     ///     that forgets to wire it asks every time rather than launching CS2 unannounced.
     /// </param>
+    /// <param name="isFaceitRunning">
+    ///     The FACEIT probe (the App passes <see cref="FaceitAntiCheat.IsRunning" />), checked before every real
+    ///     Generate. Null (pure-VM tests) never blocks, so the tests stay machine-independent.
+    /// </param>
     public HighlightReelDialogViewModel(
         IReadOnlyList<HighlightSelection> selections,
         HighlightsSettings defaults,
@@ -254,7 +266,8 @@ public sealed partial class HighlightReelDialogViewModel : ViewModelBase
         bool dryRunOnly = false,
         Func<string, bool>? fileExists = null,
         Func<FfmpegStatus>? ffmpegLocator = null,
-        Func<bool>? isLaunchNoticeAcknowledged = null)
+        Func<bool>? isLaunchNoticeAcknowledged = null,
+        Func<bool>? isFaceitRunning = null)
     {
         ArgumentNullException.ThrowIfNull(selections);
         ArgumentNullException.ThrowIfNull(defaults);
@@ -266,6 +279,7 @@ public sealed partial class HighlightReelDialogViewModel : ViewModelBase
         _fileExists = fileExists ?? File.Exists;
         _ffmpegLocator = ffmpegLocator;
         _isLaunchNoticeAcknowledged = isLaunchNoticeAcknowledged;
+        _isFaceitRunning = isFaceitRunning;
         IsDryRunOnly = dryRunOnly;
 
         // Never unsubscribed: the job service and this pane are both app-lifetime singletons now (the pane is
@@ -391,6 +405,12 @@ public sealed partial class HighlightReelDialogViewModel : ViewModelBase
     /// <summary>The launch-notice confirm-strip copy.</summary>
     public string LaunchNoticeMessage { get; } = Cs2LaunchNotice.Message;
 
+    /// <summary>The FACEIT blocking-strip copy.</summary>
+    public string FaceitBlockMessage { get; } = FaceitAntiCheat.Message;
+
+    // Lazy: the ambient diagnostics factory is wired after construction.
+    private ILogger DiagLog => field ??= DiagnosticsLog.CreateLogger(AppLog.ReelsCategory);
+
     /// <summary>The standing caption beside Generate. A dry run never launches CS2, so it has none.</summary>
     public string? LaunchNoticeCaption => IsDryRunOnly ? null : Cs2LaunchNotice.Caption;
 
@@ -501,13 +521,23 @@ public sealed partial class HighlightReelDialogViewModel : ViewModelBase
     public event EventHandler? Closed;
 
     /// <summary>
-    ///     Primary action. Asks first if the user has not acknowledged the launch notice, then if a live-sync
-    ///     session owns CS2 and it has not yet been confirmed. Otherwise persists the edited defaults, hands
-    ///     the plan to the background job, and closes.
+    ///     Primary action. FACEIT running shows the blocking strip and nothing else, since CS2 cannot be launched.
+    ///     Then asks if the user has not acknowledged the launch notice, then if a live-sync session owns CS2 and
+    ///     it has not yet been confirmed. Otherwise persists the edited defaults, hands the plan to the background
+    ///     job, and closes.
     /// </summary>
     [RelayCommand(CanExecute = nameof(CanGenerate))]
     private void Generate()
     {
+        if (!IsDryRunOnly && (_isFaceitRunning?.Invoke() ?? false))
+        {
+            AppLog.Cs2LaunchHeldForFaceit(DiagLog, "Reels");
+            ShowLaunchNotice = false;
+            ShowInterlockConfirm = false;
+            ShowFaceitBlock = true;
+            return;
+        }
+
         if (!_launchNoticeConfirmed && !IsDryRunOnly && !(_isLaunchNoticeAcknowledged?.Invoke() ?? false))
         {
             ShowLaunchNotice = true;
@@ -529,7 +559,9 @@ public sealed partial class HighlightReelDialogViewModel : ViewModelBase
     {
         _interlockConfirmed = true;
         ShowInterlockConfirm = false;
-        StartAndClose();
+
+        // Through Generate, not StartAndClose: FACEIT may have been started while the strip was up.
+        Generate();
     }
 
     /// <summary>Interlock confirm-strip "Back": dismiss the strip without starting.</summary>
@@ -558,6 +590,23 @@ public sealed partial class HighlightReelDialogViewModel : ViewModelBase
     /// <summary>Launch-notice "Back": dismiss the strip without starting.</summary>
     [RelayCommand]
     private void CancelLaunchNotice() => ShowLaunchNotice = false;
+
+    /// <summary>FACEIT strip "Try again": runs Generate again, which checks for FACEIT first.</summary>
+    [RelayCommand]
+    private void RetryFaceit()
+    {
+        ShowFaceitBlock = false;
+        Generate();
+    }
+
+    /// <summary>FACEIT strip "Back": dismiss the strip without starting, and forget any consent given on the way.</summary>
+    [RelayCommand]
+    private void CancelFaceit()
+    {
+        ShowFaceitBlock = false;
+        _launchNoticeConfirmed = false;
+        _interlockConfirmed = false;
+    }
 
     /// <summary>Cancels the dialog (no job started).</summary>
     [RelayCommand]
@@ -626,11 +675,6 @@ public sealed partial class HighlightReelDialogViewModel : ViewModelBase
         // position-dependent and two identical trays render differently.
         Dictionary<string, int> groupOrder = new(StringComparer.Ordinal);
 
-        int? RoundStart(DemoCacheRecord record, int tick)
-        {
-            return DontCrossRoundStart ? ClipWindows.RoundStartFor(record.Rounds.ToClipRounds(), tick) : null;
-        }
-
         foreach (HighlightSelection sel in _selections)
         {
             DemoCacheRecord record = sel.Record;
@@ -653,9 +697,8 @@ public sealed partial class HighlightReelDialogViewModel : ViewModelBase
 
             // FRAME CLOCK end to end: the plan is DV-side, and the TickOffset shim is applied
             // exactly once by the reel job on its way into CS2 demo-tick space (ReelJobService).
-            (long start, long end) = ClipWindows.Compute(
-                h.Tick, RoundStart(record, h.Tick), rate, LeadInSeconds, LeadOutSeconds,
-                record.TickCount, 0, h.ClipStartTick);
+            (long start, long end) = HighlightClipWindow.Compute(
+                record, h, LeadInSeconds, LeadOutSeconds, DontCrossRoundStart);
             sources.Add(new CandidateSource(
                 new ClipWindows.Candidate(
                     record.Path, sel.PlayerKey, sel.RawPlayerName, h.RoundNumber, start, end,

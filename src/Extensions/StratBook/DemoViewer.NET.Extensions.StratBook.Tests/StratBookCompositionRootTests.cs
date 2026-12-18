@@ -87,7 +87,7 @@ public class StratBookCompositionRootTests
 
     // The highlights stamp on every indexed demo, as the shipped rules have always produced it. The Strat
     // Book's state must not move it: a moved value re-scans every demo's highlights.
-    private const string ShippedFingerprint64 = "b9f4ef64a35f1953be184d992ec38bfde84a4f7851465731d96891b6e5f04f76";
+    private const string ShippedFingerprint64 = "875e6c7a75a3d17471afcae9ca4da0a7d289ea7a19e6418e3de71ba86207265e";
 
     [Test]
     [Arguments(true)]

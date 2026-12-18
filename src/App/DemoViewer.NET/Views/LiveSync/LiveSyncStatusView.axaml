@@ -35,6 +35,24 @@
 
         <Rectangle Classes="divider" Height="1" />
 
+        <!-- FACEIT block: its anti-cheat refuses to let anything start cs2.exe. Outside the per-state
+             sections because both Enable (Off) and Reconnect (Faulted) can raise it; "Try again" re-runs
+             whichever was blocked. -->
+        <StackPanel Spacing="8" IsVisible="{Binding ShowFaceitBlock}">
+            <Grid ColumnDefinitions="Auto,*">
+                <TextBlock Grid.Column="0" Text="⚠" Foreground="{DynamicResource AccentCaution}"
+                           FontSize="12" VerticalAlignment="Top" Margin="0 0 6 0" />
+                <TextBlock Grid.Column="1" FontSize="11" Foreground="{DynamicResource TextValue}"
+                           TextWrapping="Wrap" Text="{Binding FaceitBlockMessage}" />
+            </Grid>
+            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                <Button Content="Back" Classes="ghost" Padding="12 5"
+                        Command="{Binding CancelFaceitCommand}" />
+                <Button Content="Try again" Classes="primary" Padding="12 5"
+                        Command="{Binding RetryFaceitCommand}" />
+            </StackPanel>
+        </StackPanel>
+
         <!-- ══ OFF (Disconnected) ══════════════════════════════════════════════════════ -->
         <StackPanel Spacing="10" IsVisible="{Binding IsOff}">
             <TextBlock TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource TextMid}"
@@ -93,7 +111,7 @@
                 </StackPanel>
             </StackPanel>
 
-            <StackPanel Spacing="6" IsVisible="{Binding !ShowLaunchNotice}">
+            <StackPanel Spacing="6" IsVisible="{Binding ShowOffActions}">
                 <Button Content="Enable Live Sync…" Classes="primary" Padding="12 5"
                         HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                         Command="{Binding EnableCommand}"
