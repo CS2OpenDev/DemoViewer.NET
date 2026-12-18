@@ -631,10 +631,10 @@ meaning evaluators, rulesets, clip models or `AnalysisRun`, needs `CS2DemoKit.An
 reference that yourself:
 
 ```xml
-<PackageReference Include="CS2DemoKit.Analysis" Version="0.15.0" />
+<PackageReference Include="CS2DemoKit.Analysis" Version="0.15.1" />
 ```
 
-Pin the version the host loads, which is 0.15.0 for this release of the SDK, and keep it equal to the
+Pin the version the host loads, which is 0.15.1 for this release of the SDK, and keep it equal to the
 `CS2DemoKit.Parser` version in this package's own dependencies: the two are exact-pinned to each other
 before 1.0. Because the app supplies both assemblies at runtime, as the paragraph above says, a different
 pin compiles and then fails to load.
@@ -733,3 +733,15 @@ of the additions states `^2.3`:
   `IExtensionContributions.DataImported`, the reload after an import. Both have default bodies that do
   nothing, so a host or a test double written before them transfers none of your data.
 - `ImportConflictPolicy`, `PortableOwnPath`, `IExtensionImport` and `ExtensionImportResult`, which those use.
+
+2.4 only adds, and pairs with CS2DemoKit 0.15.1, which reads demos recorded after the November 2026 game
+update. A pack that uses one of the additions states `^2.4`:
+
+- `IRoundFacts.MatchRound`, the scoreboard's round for a demo round, with a default body that answers null. Pro
+  and FACEIT demos open with warmup and a knife round, which round numbers count, so their round numbers run
+  ahead of the scoreboard. It answers 0 for a round that is no match round.
+- `RoundNumbers.ShownRound`, the number to show for a round: the match round when there is one, else the round
+  number.
+- `MarkerSmoother.Mode`, `MarkerSmoother.AdvanceAt` and `MarkerSmoothing`, in `DemoViewer.NET.Playback2D.Scene`.
+  `MarkerSmoothing.Interpolate` draws a marker along its sampled path a little behind the newest sample instead of
+  chasing each sample. `Exponential`, the chase, stays the default.

@@ -808,6 +808,7 @@ DemoViewer.NET.Extensions.Sdk.IReindexEstimate.CountAsync() -> System.Threading.
 DemoViewer.NET.Extensions.Sdk.IReindexEstimate.FeatureId.get -> string!
 DemoViewer.NET.Extensions.Sdk.IRoundFacts
 DemoViewer.NET.Extensions.Sdk.IRoundFacts.FactsFor(string! demoPath, int round, int? atTick = null) -> System.Collections.Generic.IReadOnlyList<DemoViewer.NET.Extensions.Sdk.FactLabel!>!
+DemoViewer.NET.Extensions.Sdk.IRoundFacts.MatchRound(string! demoPath, int round) -> int?
 DemoViewer.NET.Extensions.Sdk.IRoundFacts.RoundAt(string! demoPath, int frameClockTick) -> DemoViewer.NET.Extensions.Sdk.RoundFacts?
 DemoViewer.NET.Extensions.Sdk.IRoundFacts.Schema.get -> int
 DemoViewer.NET.Extensions.Sdk.IRoundFacts.TryGet(string! demoPath) -> DemoViewer.NET.Extensions.Sdk.RoundFactsRows?
@@ -1621,6 +1622,7 @@ DemoViewer.NET.Extensions.Sdk.RoundHalf.First = 1 -> DemoViewer.NET.Extensions.S
 DemoViewer.NET.Extensions.Sdk.RoundHalf.Overtime = 3 -> DemoViewer.NET.Extensions.Sdk.RoundHalf
 DemoViewer.NET.Extensions.Sdk.RoundHalf.Second = 2 -> DemoViewer.NET.Extensions.Sdk.RoundHalf
 DemoViewer.NET.Extensions.Sdk.RoundHalf.Unknown = 0 -> DemoViewer.NET.Extensions.Sdk.RoundHalf
+DemoViewer.NET.Extensions.Sdk.RoundNumbers
 DemoViewer.NET.Extensions.Sdk.RoundPhase
 DemoViewer.NET.Extensions.Sdk.RoundPhase.Freeze = 2 -> DemoViewer.NET.Extensions.Sdk.RoundPhase
 DemoViewer.NET.Extensions.Sdk.RoundPhase.MidRound = 4 -> DemoViewer.NET.Extensions.Sdk.RoundPhase
@@ -2251,6 +2253,7 @@ static DemoViewer.NET.Extensions.Sdk.RoundFactsRules.LowerCamel<T>(T value) -> s
 static DemoViewer.NET.Extensions.Sdk.RoundFactsRules.Matches(string! demoPath, DemoViewer.NET.Extensions.Sdk.RoundFacts! round, DemoViewer.NET.Extensions.Sdk.RoundFactsFilter! filter) -> bool
 static DemoViewer.NET.Extensions.Sdk.RoundFactsRules.MatchesAnywhere(DemoViewer.NET.Extensions.Sdk.RoundFacts! round, DemoViewer.NET.Extensions.Sdk.RoundFactsFilter! filter, int tickRate) -> bool
 static DemoViewer.NET.Extensions.Sdk.RoundFactsRules.MatchesAt(DemoViewer.NET.Extensions.Sdk.RoundFacts! round, DemoViewer.NET.Extensions.Sdk.RoundFactsFilter! filter, int tick, int tickRate) -> bool
+static DemoViewer.NET.Extensions.Sdk.RoundNumbers.ShownRound(this DemoViewer.NET.Extensions.Sdk.IRoundFacts? facts, string! demoPath, int round) -> int
 static DemoViewer.NET.Extensions.Sdk.RoundPhases.AliveAt(DemoViewer.NET.Extensions.Sdk.RoundFacts! round, int tick) -> (int Ct, int T)
 static DemoViewer.NET.Extensions.Sdk.RoundPhases.At(DemoViewer.NET.Extensions.Sdk.RoundFacts? round, int tick, int? side = null) -> DemoViewer.NET.Extensions.Sdk.RoundPhase
 static DemoViewer.NET.Extensions.Sdk.RulesetContribution.IsValidId(string? id) -> bool

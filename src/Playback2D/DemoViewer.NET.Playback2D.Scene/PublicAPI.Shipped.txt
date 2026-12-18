@@ -772,14 +772,20 @@ DemoViewer.NET.Playback2D.MapRadarImage.Name.get -> string!
 DemoViewer.NET.Playback2D.MapRadarImage.Name.init -> void
 DemoViewer.NET.Playback2D.MarkerSmoother
 DemoViewer.NET.Playback2D.MarkerSmoother.Advance(System.Collections.Generic.IReadOnlyList<DemoViewer.NET.Playback2D.PlayerMarker>! markers, double dt, bool isDiscontinuity = false) -> bool
+DemoViewer.NET.Playback2D.MarkerSmoother.AdvanceAt(System.Collections.Generic.IReadOnlyList<DemoViewer.NET.Playback2D.PlayerMarker>! markers, double dt, bool isDiscontinuity, int tick) -> bool
 DemoViewer.NET.Playback2D.MarkerSmoother.AnyMoving.get -> bool
 DemoViewer.NET.Playback2D.MarkerSmoother.Clear() -> void
 DemoViewer.NET.Playback2D.MarkerSmoother.Count.get -> int
 DemoViewer.NET.Playback2D.MarkerSmoother.LevelCrossings.get -> DemoViewer.NET.Playback2D.Levels.LevelCrossingTracker?
 DemoViewer.NET.Playback2D.MarkerSmoother.LevelCrossings.set -> void
 DemoViewer.NET.Playback2D.MarkerSmoother.MarkerSmoother() -> void
+DemoViewer.NET.Playback2D.MarkerSmoother.Mode.get -> DemoViewer.NET.Playback2D.MarkerSmoothing
+DemoViewer.NET.Playback2D.MarkerSmoother.Mode.set -> void
 DemoViewer.NET.Playback2D.MarkerSmoother.Position(int slot) -> (float X, float Y)?
 DemoViewer.NET.Playback2D.MarkerSmoother.TryGetSmoothed(int slot, out float x, out float y) -> bool
+DemoViewer.NET.Playback2D.MarkerSmoothing
+DemoViewer.NET.Playback2D.MarkerSmoothing.Exponential = 0 -> DemoViewer.NET.Playback2D.MarkerSmoothing
+DemoViewer.NET.Playback2D.MarkerSmoothing.Interpolate = 1 -> DemoViewer.NET.Playback2D.MarkerSmoothing
 DemoViewer.NET.Playback2D.Overlay.OverlayDocument
 DemoViewer.NET.Playback2D.Overlay.OverlayDocument.Changed -> System.Action?
 DemoViewer.NET.Playback2D.Overlay.OverlayDocument.Clear() -> void
