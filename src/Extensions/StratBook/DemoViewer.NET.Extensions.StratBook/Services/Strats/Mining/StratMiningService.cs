@@ -829,7 +829,8 @@ public sealed class StratMiningService : IExtensionResident, IDisposable
         RoundCapture capture = CachedRoundCapture.Build(positions, stored, facts, grenades, players, medoid.TickRate,
             MinedStratBuilder.WindowEnd(pattern, facts));
         return MinedStratBuilder.Document(pattern, capture, facts, owner, Path.GetFileName(medoid.DemoPath),
-            id => _teams?.AllTeams.FirstOrDefault(t => t.Id == id)?.Name, nowUtc);
+            id => _teams?.AllTeams.FirstOrDefault(t => t.Id == id)?.Name, nowUtc,
+            _roundFacts.MatchRound(medoid.DemoPath, medoid.Round));
     }
 
     private void WriteRuns(MinedPattern pattern, StratDocument doc)

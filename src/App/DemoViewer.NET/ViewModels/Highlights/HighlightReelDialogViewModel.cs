@@ -9,6 +9,7 @@ using CS2DemoKit.Analysis.Clips;
 using DemoViewer.NET.Configuration;
 using DemoViewer.NET.Modules.Library;
 using DemoViewer.NET.Services.DemoCache;
+using DemoViewer.NET.Services.Facts;
 using DemoViewer.NET.Services.Dependencies;
 using DemoViewer.NET.Services.LiveSync;
 
@@ -635,11 +636,13 @@ public sealed partial class HighlightReelDialogViewModel : ViewModelBase
             DemoCacheRecord record = sel.Record;
             CachedHighlightEvent h = sel.Highlight;
             int rate = record.TickRate > 0 ? record.TickRate : 64;
-            if (!demoFacts.ContainsKey(record.Path))
+            if (!demoFacts.TryGetValue(record.Path, out DemoFacts known))
             {
-                demoFacts[record.Path] = new DemoFacts(
+                known = new DemoFacts(
                     record.Sha256, rate, DemoEntry.PrettifyMap(record.Map), record.Map,
-                    Path.GetFileName(record.Path), _fileExists(record.Path));
+                    Path.GetFileName(record.Path), _fileExists(record.Path),
+                    RoundFactsRecords.MatchRoundsOf(record.RoundFacts));
+                demoFacts[record.Path] = known;
             }
 
             string groupKey = ClipTrayKeys.Group(record.Path, sel.PlayerKey);
@@ -655,7 +658,8 @@ public sealed partial class HighlightReelDialogViewModel : ViewModelBase
                 record.TickCount, 0, h.ClipStartTick);
             sources.Add(new CandidateSource(
                 new ClipWindows.Candidate(
-                    record.Path, sel.PlayerKey, sel.RawPlayerName, h.RoundNumber, start, end, h.RenderedTitle),
+                    record.Path, sel.PlayerKey, sel.RawPlayerName, h.RoundNumber, start, end,
+                    known.MatchRounds.WithShownRound(h.RenderedTitle, h.RoundNumber)),
                 sel.Key, h.Tick));
         }
 
@@ -711,7 +715,7 @@ public sealed partial class HighlightReelDialogViewModel : ViewModelBase
                         .Select(s => new ReelClipContributorViewModel(
                             DisplayText.Sanitize(s.Candidate.Title),
                             DurationText(s.Candidate.StartTick, s.Candidate.EndTick, facts.TickRate),
-                            $"r{s.Candidate.RoundNumber.ToString(CultureInfo.InvariantCulture)}",
+                            $"r{facts.MatchRounds.ShownRound(s.Candidate.RoundNumber).ToString(CultureInfo.InvariantCulture)}",
                             $"tick {s.SourceTick.ToString("N0", CultureInfo.InvariantCulture)}",
                             s.Key, () => Tray))
                 ];
@@ -899,7 +903,8 @@ public sealed partial class HighlightReelDialogViewModel : ViewModelBase
         string MapDisplay,
         string? MapName,
         string FileName,
-        bool Exists);
+        bool Exists,
+        int[]? MatchRounds);
 
     // A staged highlight and the clip candidate it produced, kept together so the tray can show provenance
     // (source tick) and offer a per-clip ✕ (the HighlightKey). ClipWindows.Candidate is a protected-by-policy

@@ -230,7 +230,7 @@ public sealed class TagTrack : ITimelineTrack, IDisposable
 
     /// <summary>The marker tooltip: <c>"{code} · {labels} · r{round}"</c>, empty parts left out.</summary>
     /// <param name="instance">The instance.</param>
-    private static string Tooltip(TagInstance instance)
+    private string Tooltip(TagInstance instance)
     {
         ArgumentNullException.ThrowIfNull(instance);
 
@@ -252,7 +252,7 @@ public sealed class TagTrack : ITimelineTrack, IDisposable
 
         if (instance.Round is { } round)
         {
-            sb.Append(" · r").Append(round.ToString(CultureInfo.InvariantCulture));
+            sb.Append(" · r").Append(Session.ShownRound(round).ToString(CultureInfo.InvariantCulture));
         }
 
         return sb.ToString();

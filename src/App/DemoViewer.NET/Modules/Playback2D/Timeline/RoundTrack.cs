@@ -2,6 +2,7 @@
 
 using System.Globalization;
 using DemoViewer.NET.Playback2D.Timeline;
+using DemoViewer.NET.Services.Facts;
 
 #endregion
 
@@ -13,8 +14,13 @@ namespace DemoViewer.NET.Modules.Playback2D.Timeline;
 ///     anything before the first freeze-end is one <c>warmup</c> band. Round numbers are 1-based ordinals
 ///     over the freeze-end list. The track deliberately does NOT read <c>m_totalRoundsPlayed</c>, which
 ///     would put a per-frame entity read into chrome.
+///     <para>
+///         A band's <see cref="TimelineBand.Label" /> stays the round number, which extensions read
+///         (<c>PlaybackBand.IsRound</c>); what the band shows is <see cref="ShownLabel" />, the scoreboard's
+///         round once <see cref="Facts" /> are loaded.
+///     </para>
 /// </summary>
-public sealed class RoundTrack : ITimelineTrack
+public sealed class RoundTrack : ITimelineTrack, IShownBandLabels
 {
     /// <summary>The event that opens a round. The whole band layout keys off it.</summary>
     public const string FreezeEndEvent = "round_freeze_end";
@@ -27,6 +33,9 @@ public sealed class RoundTrack : ITimelineTrack
 
     private IReadOnlyList<RoundFacts>? _facts;
 
+    // The facts' match round per round number (RoundFactsRecords.MatchRoundsOfRounds), or null without facts.
+    private int[]? _matchRounds;
+
     /// <summary>
     ///     The open demo's cached round facts, or null. When rows are present the winner tint reads
     ///     <see cref="RoundFacts.WinnerSide" /> per round number and the <c>round_end</c> read is skipped;
@@ -37,7 +46,40 @@ public sealed class RoundTrack : ITimelineTrack
     public IReadOnlyList<RoundFacts>? Facts
     {
         get => _facts;
-        set => _facts = value is { Count: > 0 } ? value : null;
+        set
+        {
+            _facts = value is { Count: > 0 } ? value : null;
+            _matchRounds = _facts is { } facts ? RoundFactsRecords.MatchRoundsOfRounds(facts) : null;
+        }
+    }
+
+    /// <summary>
+    ///     A round as the scoreboard counts it, for a title: "Round 3", "Demo round 1" for a round that is no
+    ///     match round (warmup, a knife round, a restarted round), or "Round N" by round number without facts.
+    /// </summary>
+    /// <param name="round">The round number.</param>
+    public string RoundTitle(int round) => RoundFactsRecords.MatchRoundIn(_matchRounds, round) switch
+    {
+        > 0 and var match => string.Create(CultureInfo.InvariantCulture, $"Round {match}"),
+        0 => string.Create(CultureInfo.InvariantCulture, $"Demo round {round}"),
+        _ => string.Create(CultureInfo.InvariantCulture, $"Round {round}")
+    };
+
+    /// <inheritdoc />
+    public string ShownLabel(TimelineBand band)
+    {
+        if (band.TrackId != Id
+            || !int.TryParse(band.Label, NumberStyles.None, CultureInfo.InvariantCulture, out int round))
+        {
+            return band.Label;
+        }
+
+        return RoundFactsRecords.MatchRoundIn(_matchRounds, round) switch
+        {
+            > 0 and var match => match.ToString(CultureInfo.InvariantCulture),
+            0 => string.Create(CultureInfo.InvariantCulture, $"d{round}"),
+            _ => band.Label
+        };
     }
 
     // Low-alpha team washes for the won-by tint, mirroring the Pb2dTeamT / Pb2dTeamCt HUD tokens. A track
@@ -92,7 +134,7 @@ public sealed class RoundTrack : ITimelineTrack
             }
 
             string label = (i + 1).ToString(CultureInfo.InvariantCulture);
-            bands.Add(new TimelineBand(Id, start, end, label, $"Round {label}", TintNeutral));
+            bands.Add(new TimelineBand(Id, start, end, label, RoundTitle(i + 1), TintNeutral));
         }
 
         ApplyWinnerTints(data, bands);

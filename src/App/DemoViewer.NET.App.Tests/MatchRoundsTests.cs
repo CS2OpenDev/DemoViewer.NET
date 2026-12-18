@@ -2,10 +2,14 @@
 
 using System.Text.Json.Nodes;
 using DemoViewer.NET.Extensions.Sdk;
+using DemoViewer.NET.Extensions.Sdk.Playback;
+using DemoViewer.NET.Modules.Playback2D.Timeline;
+using DemoViewer.NET.Playback2D.Timeline;
 using DemoViewer.NET.Services;
 using DemoViewer.NET.Services.DemoCache;
 using DemoViewer.NET.Services.DemoProcessing;
 using DemoViewer.NET.Services.Facts;
+using DemoViewer.NET.ViewModels.MatchOverview;
 
 #endregion
 
@@ -157,6 +161,81 @@ public class MatchRoundsTests
         {
             DeleteRoot(root);
         }
+    }
+
+    [Test]
+    public async Task AHighlightTitle_NamesTheScoreboardsRound()
+    {
+        int[]? map = RoundFactsRecords.MatchRoundsOf(KnifeFirst((2, 1), (3, 2)));
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(map.WithShownRound("s1mple — wallbang kill (round 3)", 3))
+                .IsEqualTo("s1mple — wallbang kill (round 2)");
+            await Assert.That(map.WithShownRound("knife kill (round 1)", 1)).IsEqualTo("knife kill (round 1)")
+                .Because("the knife round has no match round");
+            await Assert.That(((int[]?)null).WithShownRound("ace (round 3)", 3)).IsEqualTo("ace (round 3)");
+            await Assert.That(map.WithShownRound("round 3 ace (round 3)", 3)).IsEqualTo("round 3 ace (round 2)")
+                .Because("only the template's (round N) suffix is the round");
+        }
+    }
+
+    [Test]
+    public async Task MatchOverview_NamesHighlightsAndCountsRoundsByTheScoreboard()
+    {
+        DemoCacheRecord record = Record(KnifeFirst((2, 1), (3, 2)));
+        record.Highlights.Add(new CachedHighlightEvent
+        {
+            HighlightId = "ace", RoundNumber = 3, Tick = 100, PlayerSlot = 0, RenderedTitle = "ace (round 3)"
+        });
+        WithRounds(record, 3);
+
+        OverviewHighlightRow row = OverviewHighlightProjector.Project(record, false, false, null, null).Single().Highlights.Single();
+        using (Assert.Multiple())
+        {
+            await Assert.That(row.Title).IsEqualTo("ace (round 2)");
+            await Assert.That(row.RoundDisplay).IsEqualTo("r2");
+            await Assert.That(MatchOverviewTabViewModel.RoundsPlayed(record)).IsEqualTo(2)
+                .Because("the knife round is a freeze end but no match round");
+            await Assert.That(MatchOverviewTabViewModel.RoundsPlayed(WithRounds(Record(null), 3)))
+                .IsEqualTo(3).Because("without Round Facts the parse's count stands");
+        }
+    }
+
+    [Test]
+    public async Task TheTimeline_DrawsTheScoreboardsRound_AndKeepsTheRoundNumberAsTheLabel()
+    {
+        RoundTrack track = new();
+        TimelineBand second = new("round", 10, 19, "2", "", 0);
+        TimelineBand first = new("round", 0, 9, "1", "", 0);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(track.ShownLabel(second)).IsEqualTo("2").Because("no facts yet");
+            await Assert.That(track.RoundTitle(2)).IsEqualTo("Round 2");
+        }
+
+        track.Facts = KnifeFirst((2, 1), (3, 2)).Rounds;
+        using (Assert.Multiple())
+        {
+            await Assert.That(track.ShownLabel(second)).IsEqualTo("1");
+            await Assert.That(track.ShownLabel(first)).IsEqualTo("d1");
+            await Assert.That(track.ShownLabel(new TimelineBand("round", 0, 1, "wu", "", 0))).IsEqualTo("wu");
+            await Assert.That(track.RoundTitle(2)).IsEqualTo("Round 1");
+            await Assert.That(track.RoundTitle(1)).IsEqualTo("Demo round 1");
+            await Assert.That(new PlaybackBand("round", 10, 19, second.Label, "").IsRound).IsTrue()
+                .Because("extensions still read the round number from the label");
+        }
+    }
+
+    private static DemoCacheRecord WithRounds(DemoCacheRecord record, int count)
+    {
+        for (int n = 1; n <= count; n++)
+        {
+            record.Rounds.Add(new CachedRound { Number = n });
+        }
+
+        return record;
     }
 
     // The record pass saves the index just after the row it refreshed goes live, so the cleanup can meet the

@@ -5,6 +5,7 @@ using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using DemoViewer.NET.Services.DemoCache;
+using DemoViewer.NET.Services.Facts;
 
 #endregion
 
@@ -270,6 +271,7 @@ public static class OverviewHighlightProjector
             bySlot.TryAdd(p.Slot, p);
         }
 
+        int[]? matchRounds = RoundFactsRecords.MatchRoundsOf(record.RoundFacts);
         List<OverviewHighlightGroup> groups = [];
         foreach (IGrouping<int, CachedHighlightEvent> group in record.Highlights
                      .GroupBy(h => h.PlayerSlot)
@@ -288,10 +290,10 @@ public static class OverviewHighlightProjector
             foreach (CachedHighlightEvent h in group.OrderBy(h => h.Tick))
             {
                 vm.Highlights.Add(new OverviewHighlightRow(
-                    DisplayText.Sanitize(h.RenderedTitle),
+                    DisplayText.Sanitize(matchRounds.WithShownRound(h.RenderedTitle, h.RoundNumber)),
                     player?.Name ?? string.Empty,
                     h.Tick,
-                    h.RoundNumber,
+                    matchRounds.ShownRound(h.RoundNumber),
                     h.TypeKey,
                     verifyPresent,
                     onStage,

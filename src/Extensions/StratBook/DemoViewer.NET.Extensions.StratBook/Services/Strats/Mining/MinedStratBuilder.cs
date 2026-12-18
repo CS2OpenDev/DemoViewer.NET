@@ -57,8 +57,12 @@ public static class MinedStratBuilder
     /// <param name="fileName">The medoid demo's file name, for <c>origin</c>.</param>
     /// <param name="teamName">A team's display name, or null.</param>
     /// <param name="nowUtc">The creation time.</param>
+    /// <param name="matchRound">
+    ///     The medoid round's scoreboard round from <see cref="IRoundFacts.MatchRound" />: 0 for warmup or a knife
+    ///     round, null without Round Facts. What the origin label shows.
+    /// </param>
     public static StratDocument Document(MinedPattern pattern, RoundCapture capture, RoundFacts facts, StratOwner owner,
-        string fileName, Func<Guid, string?> teamName, DateTime nowUtc)
+        string fileName, Func<Guid, string?> teamName, DateTime nowUtc, int? matchRound = null)
     {
         ArgumentNullException.ThrowIfNull(pattern);
         ArgumentNullException.ThrowIfNull(capture);
@@ -71,7 +75,8 @@ public static class MinedStratBuilder
             StratClock.RoundSecondsFor(facts.RoundTimeSeconds, null), true, StratFromRound.QuantizedLevel);
         StratOrigin origin = new()
         {
-            DemoSha256 = pattern.Medoid.Sha256 ?? "", Round = pattern.Medoid.Round, FileName = fileName
+            DemoSha256 = pattern.Medoid.Sha256 ?? "", Round = pattern.Medoid.Round,
+            MatchRound = matchRound is > 0 ? matchRound : null, FileName = fileName
         };
 
         StratDocument doc =

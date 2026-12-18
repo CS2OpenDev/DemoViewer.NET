@@ -57,10 +57,13 @@ public class TagTrackTests
         new(2, 1_000)
     ];
 
-    private static async Task<TagSession> Attached(params TagInstance[] instances)
+    private static Task<TagSession> Attached(params TagInstance[] instances) => Attached(null, instances);
+
+    private static async Task<TagSession> Attached(IRoundFacts? roundFacts, params TagInstance[] instances)
     {
         TagSession session =
-            new(null, _ => Task.FromResult<IReadOnlyList<LibraryRound>?>(_rounds), () => false, () => Created)
+            new(null, _ => Task.FromResult<IReadOnlyList<LibraryRound>?>(_rounds), () => false, () => Created,
+                roundFacts)
             {
                 AutoSaveDelay = TimeSpan.FromHours(1)
             };
@@ -114,6 +117,45 @@ public class TagTrackTests
                 await Assert.That(bands[2].Argb).IsEqualTo(TagTrack.DefaultColour("B retake"));
             }
         });
+    }
+
+    [Test]
+    public async Task Tooltips_NameTheScoreboardsRound_OnADemoThatOpenedWithAKnifeRound()
+    {
+        await HeadlessSession.RunOnUi(async () =>
+        {
+            using TagSession session = await Attached(new KnifeFirst(), Instance("B retake", 1_400, 1_500));
+            using TagTrack track = Track(session);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(session.Document!.Instances.Single().Round).IsEqualTo(2);
+                await Assert.That(track.BuildMarkers(new HalfTickData(1000)).Single().Tooltip)
+                    .IsEqualTo("B retake · r1");
+                await Assert.That(track.BuildBands(new HalfTickData(1000)).Single().Tooltip)
+                    .IsEqualTo("B retake · r1");
+            }
+        });
+    }
+
+    // Round Facts for a demo whose round 1 was the knife round.
+    private sealed class KnifeFirst : IRoundFacts
+    {
+        public int Schema => RoundFactsRows.CurrentSchema;
+
+        public event Action<string>? Updated
+        {
+            add { }
+            remove { }
+        }
+
+        public RoundFactsRows? TryGet(string demoPath) => null;
+
+        public RoundFacts? RoundAt(string demoPath, int frameClockTick) => null;
+
+        public IReadOnlyList<FactLabel> FactsFor(string demoPath, int round, int? atTick = null) => [];
+
+        public int? MatchRound(string demoPath, int round) => round > 1 ? round - 1 : 0;
     }
 
     [Test]

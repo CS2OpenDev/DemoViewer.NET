@@ -608,11 +608,12 @@ public sealed partial class AddClipsRowViewModel : ObservableObject
         PlayerOverview = new PlayerOverviewEntry(
             PlayerOverviewLink.Of(Selection.SteamId64, false, false), PlayerName, playerOverviewOpener);
         TypeKey = highlight.TypeKey;
+        matchRounds ??= RoundFactsRecords.MatchRoundsOf(record.RoundFacts);
         Title = string.IsNullOrEmpty(highlight.RenderedTitle)
             ? highlight.HighlightId.Replace('_', ' ')
-            : highlight.RenderedTitle;
+            : matchRounds.WithShownRound(highlight.RenderedTitle, highlight.RoundNumber);
         RoundDisplay = highlight.RoundNumber > 0
-            ? $"r{(matchRounds ?? RoundFactsRecords.MatchRoundsOf(record.RoundFacts)).ShownRound(highlight.RoundNumber)}"
+            ? $"r{matchRounds.ShownRound(highlight.RoundNumber)}"
             : "";
 
         // The SAME window maths the config pane uses, with the pane's CURRENT padding snapshotted at open,
