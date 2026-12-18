@@ -1,6 +1,7 @@
 #region
 
 using System.ComponentModel;
+using System.Globalization;
 using Avalonia;
 using Avalonia.Input;
 using Avalonia.Media;
@@ -715,7 +716,9 @@ public sealed class ReviewPanelsPlaybackContribution(
                 continue;
             }
 
-            string name = instance.Round is { } round ? $"{instance.Code} (round {round})" : instance.Code;
+            string name = instance.Round is { } round
+                ? string.Create(CultureInfo.InvariantCulture, $"{instance.Code} (round {Session.ShownRound(round)})")
+                : instance.Code;
             entries.Add(new MenuEntry($"Edit {name}", () => Review?.EditTag(id)));
             entries.Add(new MenuEntry($"Delete {name}", () => DeleteTag(id)));
         }

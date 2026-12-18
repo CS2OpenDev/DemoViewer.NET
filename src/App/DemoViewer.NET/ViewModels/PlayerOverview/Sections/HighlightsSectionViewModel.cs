@@ -251,7 +251,7 @@ public sealed partial class PlayerHighlightItem : ObservableObject
         // The title embeds the player's name as it was at the scan: raw, so sanitized here.
         Title = DisplayText.Sanitize(string.IsNullOrEmpty(highlight.Title)
             ? highlight.HighlightId.Replace('_', ' ')
-            : highlight.Title);
+            : match.Row.MatchRounds.WithShownRound(highlight.Title, highlight.RoundNumber));
         MapText = DemoEntry.PrettifyMap(match.Row.Map);
         DateText = HistoryRowItem.DateOf(match);
         RoundText = highlight.RoundNumber > 0

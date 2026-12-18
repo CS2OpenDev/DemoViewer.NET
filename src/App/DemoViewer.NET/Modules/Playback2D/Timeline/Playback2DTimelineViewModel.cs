@@ -827,7 +827,10 @@ public sealed partial class Playback2DTimelineViewModel : ObservableObject, IDis
         {
             double x = XForFrame(band.StartFrameIndex);
             double width = Math.Max(1.0, XForFrame(band.EndFrameIndex + 1) - x);
-            into.Add(new TimelineBandViewModel(band, x, width, BrushForBand(band)));
+            string shown = _tracks.FirstOrDefault(t => t.Id == band.TrackId) is IShownBandLabels labels
+                ? labels.ShownLabel(band)
+                : band.Label;
+            into.Add(new TimelineBandViewModel(band, x, width, BrushForBand(band)) { ShownLabel = shown });
         }
     }
 
@@ -891,14 +894,14 @@ public sealed partial class Playback2DTimelineViewModel : ObservableObject, IDis
 
             if (band.TrackId == "round")
             {
-                CurrentRoundLabel = band.Label;
+                CurrentRoundLabel = band.ShownLabel;
                 return;
             }
 
             other ??= band;
         }
 
-        CurrentRoundLabel = other?.Label ?? "";
+        CurrentRoundLabel = other?.ShownLabel ?? "";
     }
 
     private static ImmutableSolidColorBrush BrushForBand(TimelineBand band) =>
@@ -1020,6 +1023,14 @@ public sealed class TimelineMarkerViewModel
     public Thickness Offset => new(X, 0, 0, 0);
 }
 
+/// <summary>A track whose bands draw something other than their <see cref="TimelineBand.Label" />.</summary>
+internal interface IShownBandLabels
+{
+    /// <summary>What <paramref name="band" /> draws.</summary>
+    /// <param name="band">One of the track's bands.</param>
+    string ShownLabel(TimelineBand band);
+}
+
 /// <summary>One laid-out range band on the rounds row.</summary>
 public sealed class TimelineBandViewModel
 {
@@ -1044,8 +1055,11 @@ public sealed class TimelineBandViewModel
     /// <summary>Last frame of the band (inclusive).</summary>
     public int EndFrameIndex { get; }
 
-    /// <summary>Short label drawn in the band (the round number, or "wu").</summary>
+    /// <summary>The band's label: a round band's is the round number, or "wu".</summary>
     public string Label { get; }
+
+    /// <summary>What the band draws: <see cref="Label" />, or the scoreboard's round on a round band.</summary>
+    public string ShownLabel { get; init; } = "";
 
     /// <summary>Hover text.</summary>
     public string Tooltip { get; }

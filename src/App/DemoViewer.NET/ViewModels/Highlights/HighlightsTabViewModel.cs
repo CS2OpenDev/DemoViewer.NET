@@ -13,6 +13,7 @@ using DemoViewer.NET.Modules.Abstractions;
 using DemoViewer.NET.Modules.Highlights;
 using DemoViewer.NET.Playback2D.Pipeline.Review;
 using DemoViewer.NET.Services.DemoCache;
+using DemoViewer.NET.Services.Facts;
 using DemoViewer.NET.Services.Dependencies;
 using DemoViewer.NET.Services.LiveSync;
 using DemoViewer.NET.Services.Review;
@@ -1015,7 +1016,8 @@ public partial class HighlightsTabViewModel : ObservableObject, IWorkspaceTabVie
         (long start, long end) = ClipWindows.Compute(
             h.Tick, roundStart, rate,
             ReelConfig.LeadInSeconds, ReelConfig.LeadOutSeconds, record.TickCount, 0, h.ClipStartTick);
-        return ReviewEntry.Clip(record.Path, (int)start, (int)end, h.RenderedTitle, ReviewSources.Highlight,
+        string note = RoundFactsRecords.MatchRoundsOf(record.RoundFacts).WithShownRound(h.RenderedTitle, h.RoundNumber);
+        return ReviewEntry.Clip(record.Path, (int)start, (int)end, note, ReviewSources.Highlight,
             rate, record.Sha256, new ReviewHighlightRef(h.RulesetId, h.HighlightId, h.Tick, h.PlayerSlot));
     }
 

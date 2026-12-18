@@ -48,7 +48,7 @@
                                     BorderBrush="{DynamicResource Pb2dHudDivider}" BorderThickness="0,0,1,0"
                                     ToolTip.Tip="{Binding Tooltip}"
                                     PointerPressed="OnBandPressed">
-                                <TextBlock Text="{Binding Label}" HorizontalAlignment="Center"
+                                <TextBlock Text="{Binding ShownLabel}" HorizontalAlignment="Center"
                                            VerticalAlignment="Center" ClipToBounds="True"
                                            Foreground="{DynamicResource Pb2dTextMid}"
                                            FontFamily="Consolas,Menlo,monospace" FontSize="10" />
@@ -78,7 +78,7 @@
                                         BorderBrush="{DynamicResource Pb2dHudDivider}" BorderThickness="0,0,1,0"
                                         ToolTip.Tip="{Binding Tooltip}"
                                         PointerPressed="OnBandPressed">
-                                    <TextBlock Text="{Binding Label}" HorizontalAlignment="Center"
+                                    <TextBlock Text="{Binding ShownLabel}" HorizontalAlignment="Center"
                                                VerticalAlignment="Center" ClipToBounds="True"
                                                Foreground="{DynamicResource Pb2dTextBrightest}"
                                                FontFamily="Consolas,Menlo,monospace" FontSize="8" />

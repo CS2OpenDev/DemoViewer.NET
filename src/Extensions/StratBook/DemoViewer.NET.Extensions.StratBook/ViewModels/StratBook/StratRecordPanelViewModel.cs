@@ -44,6 +44,9 @@ public sealed partial class StratRecordPanelViewModel : ObservableObject, IDispo
     private static readonly TimeSpan _defaultDebounce = TimeSpan.FromMilliseconds(150);
 
     private readonly Action<Action> _post;
+
+    // Names a clip's round by its scoreboard number; null names it by its round number.
+    private readonly IRoundFacts? _roundFacts;
     private readonly TimeSpan _debounce;
     private readonly StratEvidenceService _evidence;
     private readonly Func<string, LibraryDemo?> _indexBySha;
@@ -81,6 +84,7 @@ public sealed partial class StratRecordPanelViewModel : ObservableObject, IDispo
     /// <param name="selectTab">Shows a tab by id, for the Review tab after a send; null stays on the Strat Book.</param>
     /// <param name="post">Marshals a finished rebuild onto the UI thread; defaults to synchronous.</param>
     /// <param name="debounce">How long a burst of Tag Store changes is folded; 150 ms by default.</param>
+    /// <param name="roundFacts">Names a clip's round by its scoreboard number; null names it by its round number.</param>
     public StratRecordPanelViewModel(
         StratEvidenceService evidence,
         TagStore tags,
@@ -88,10 +92,12 @@ public sealed partial class StratRecordPanelViewModel : ObservableObject, IDispo
         Func<string, LibraryDemo?>? indexBySha = null,
         Func<string, bool>? selectTab = null,
         Action<Action>? post = null,
-        TimeSpan? debounce = null)
+        TimeSpan? debounce = null,
+        IRoundFacts? roundFacts = null)
     {
         ArgumentNullException.ThrowIfNull(evidence);
         ArgumentNullException.ThrowIfNull(tags);
+        _roundFacts = roundFacts;
         _evidence = evidence;
         _tags = tags;
         _review = review;
@@ -321,7 +327,7 @@ public sealed partial class StratRecordPanelViewModel : ObservableObject, IDispo
         int missing = 0;
         foreach (StratRun run in runs)
         {
-            if (TagClips.FromTag(run.Ref, sha => _indexBySha(sha)?.FilePath) is { } clip)
+            if (TagClips.FromTag(run.Ref, sha => _indexBySha(sha)?.FilePath, roundFacts: _roundFacts) is { } clip)
             {
                 clips.Add(clip);
             }

@@ -1006,7 +1006,7 @@ public sealed partial class Playback2DTabViewModel : ObservableObject, IWorkspac
             if (to > from)
             {
                 ranges.Add(new ExportRangeOption(
-                    string.Create(CultureInfo.InvariantCulture, $"Round {i + 1}  (frames {from}–{to})"),
+                    string.Create(CultureInfo.InvariantCulture, $"{_roundTrack.RoundTitle(i + 1)}  (frames {from}–{to})"),
                     from, to));
             }
         }

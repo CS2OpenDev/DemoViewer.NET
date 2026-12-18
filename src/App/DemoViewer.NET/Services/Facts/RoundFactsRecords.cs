@@ -1,5 +1,6 @@
 #region
 
+using System.Globalization;
 using DemoViewer.NET.Services.DemoCache;
 
 #endregion
@@ -47,22 +48,22 @@ public static class RoundFactsRecords
     ///     there are no rows.
     /// </summary>
     /// <param name="rows">The demo's rows, or null.</param>
-    public static int[]? MatchRoundsOf(RoundFactsRows? rows)
-    {
-        if (rows is null)
-        {
-            return null;
-        }
+    public static int[]? MatchRoundsOf(RoundFactsRows? rows) => rows is null ? null : MatchRoundsOfRounds(rows.Rounds);
 
-        if (rows.Rounds.Any(r => r.Number >= 1 && r.MatchRoundNumber is null))
+    /// <summary>The <see cref="MatchRoundsOf" /> map of a demo's round rows.</summary>
+    /// <param name="rounds">The demo's rows.</param>
+    public static int[] MatchRoundsOfRounds(IReadOnlyList<RoundFacts> rounds)
+    {
+        ArgumentNullException.ThrowIfNull(rounds);
+        if (rounds.Any(r => r.Number >= 1 && r.MatchRoundNumber is null))
         {
             return [];
         }
 
-        int last = rows.Rounds.Count == 0 ? 0 : rows.Rounds.Max(r => r.Number);
+        int last = rounds.Count == 0 ? 0 : rounds.Max(r => r.Number);
         int[] map = new int[Math.Max(0, last)];
         HashSet<int> taken = [];
-        foreach (RoundFacts round in rows.Rounds.OrderByDescending(r => r.Number))
+        foreach (RoundFacts round in rounds.OrderByDescending(r => r.Number))
         {
             if (round.Number >= 1 && round.MatchRoundNumber is { } match and > 0 && taken.Add(match))
             {
@@ -81,6 +82,23 @@ public static class RoundFactsRecords
     /// <param name="round">The round number.</param>
     public static int ShownRound(this int[]? matchRounds, int round) =>
         MatchRoundIn(matchRounds, round) is > 0 and var match ? match : round;
+
+    /// <summary>
+    ///     A highlight title naming the scoreboard round: the highlight rules end their titles with
+    ///     <c>(round {round.number})</c>, which the engine fills with the round number.
+    /// </summary>
+    /// <param name="matchRounds">The demo's map, or null without Round Facts.</param>
+    /// <param name="title">The rendered title.</param>
+    /// <param name="round">The highlight's round number.</param>
+    public static string WithShownRound(this int[]? matchRounds, string title, int round)
+    {
+        ArgumentNullException.ThrowIfNull(title);
+        int shown = matchRounds.ShownRound(round);
+        return shown == round
+            ? title
+            : title.Replace(string.Create(CultureInfo.InvariantCulture, $"(round {round})"),
+                string.Create(CultureInfo.InvariantCulture, $"(round {shown})"), StringComparison.Ordinal);
+    }
 
     /// <summary>
     ///     A round's scoreboard round from a <see cref="MatchRoundsOf" /> map: 0 when the map says it is no match

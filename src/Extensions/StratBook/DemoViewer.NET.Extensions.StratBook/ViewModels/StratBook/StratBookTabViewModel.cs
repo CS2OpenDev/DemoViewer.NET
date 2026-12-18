@@ -212,7 +212,8 @@ public sealed partial class StratBookTabViewModel : ExtensionViewModel, IWorkspa
         // to become required.
         TagStore recordTags = tags ?? new TagStore(null);
         StratEvidenceService recordEvidence = evidence ?? new StratEvidenceService(recordTags);
-        RecordPanel = new StratRecordPanelViewModel(recordEvidence, recordTags, review, indexBySha, selectTab, _post);
+        RecordPanel = new StratRecordPanelViewModel(recordEvidence, recordTags, review, indexBySha, selectTab, _post,
+            roundFacts: mining?.RoundFacts);
 
         // Strat Version History: the append-only diff log as a pane,
         // the record split either side of each entry. Reads the same evidence and Tag Store as the

@@ -11,6 +11,7 @@ using DemoViewer.NET.Extensions;
 using DemoViewer.NET.Modules.Abstractions;
 using DemoViewer.NET.Modules.Library;
 using DemoViewer.NET.Services.DemoCache;
+using DemoViewer.NET.Services.Facts;
 using DemoViewer.NET.Services.MatchMeta;
 using DemoViewer.NET.ViewModels.PlayerOverview;
 
@@ -938,7 +939,7 @@ public sealed partial class MatchOverviewTabViewModel : ViewModelBase, IWorkspac
                 RosterMessage = string.Empty;
             }
 
-            int rounds = record.Rounds.Count > 0 ? record.Rounds.Count : record.RoundCount;
+            int rounds = RoundsPlayed(record);
             if (rounds > 0)
             {
                 RoundCountDisplay = rounds.ToString(CultureInfo.InvariantCulture);
@@ -1302,6 +1303,13 @@ public sealed partial class MatchOverviewTabViewModel : ViewModelBase, IWorkspac
     // rounds as the authoritative score. On HLTV demos the CTW/TW columns collapse (furia: a 0+1 "split"
     // against a real 2+12=14 match) and the round count drifts (vitality-vs-fut: 19 against an 18-round
     // score), so an unguarded display prints numbers that cannot both be true. Suppressing beats guessing.
+    // The rounds the match played: its match rounds once Round Facts tell them apart, since the parse counts
+    // every freeze end, warmup and knife rounds included; the parse's count without them.
+    internal static int RoundsPlayed(DemoCacheRecord record) =>
+        RoundFactsRecords.MatchRoundsOf(record.RoundFacts) is { Length: > 0 } map
+            ? map.Count(m => m > 0)
+            : record.Rounds.Count > 0 ? record.Rounds.Count : record.RoundCount;
+
     private void ReconcileAnalysisAgainstScore()
     {
         int? total = _authCt + _authT;
@@ -1439,7 +1447,7 @@ public sealed partial class MatchOverviewTabViewModel : ViewModelBase, IWorkspac
                 : Placeholder;
         }
 
-        int rounds = record.Rounds.Count > 0 ? record.Rounds.Count : record.RoundCount;
+        int rounds = RoundsPlayed(record);
         RoundCountDisplay = rounds > 0 ? rounds.ToString(CultureInfo.InvariantCulture) : Placeholder;
 
         // Score + clans are tier 2: an indexed demo shows a real final score with no analysis run at all.
