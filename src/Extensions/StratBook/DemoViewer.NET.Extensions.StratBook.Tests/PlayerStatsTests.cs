@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Media.Imaging;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using DemoViewer.NET.Extensions;
 using DemoViewer.NET.Extensions.StratBook;
@@ -634,8 +635,10 @@ public class PlayerStatsRenderTests
             facts.Set(PlayerStatsTests.DemoOne, FactStatus.Current, PlayerStatsTests.Table(PlayerStatsTests.Row(PlayerStatsTests.Id(11), 20, 1.20, 1600, 75, 18, 12, 10),
                 PlayerStatsTests.Row(PlayerStatsTests.Id(12), 20, 0.90, 1200, 60, 10, 15, 0), PlayerStatsTests.Row(PlayerStatsTests.Id(13), 20, 1.31, 2050.5, 85, 22, 9, 0),
                 PlayerStatsTests.Row(PlayerStatsTests.Id(14), 20, 0.70, 1100, 55, 8, 17, 0), PlayerStatsTests.Row(PlayerStatsTests.Id(15), 20, 1.05, 1500, 70, 14, 14, 1)));
+            // Posts go to the UI thread, as the app's do. The map and strip layers build on the thread pool, and an
+            // inline post applied them there, redrawing collections the window binds while the test read it.
             using ScoutingReportTabViewModel vm = new(teams, cache.Library(), new VetoHistoryStore(null), false,
-                null, null, _ => true, () => new SetupHeatmapRenderer(_ => null), a => a(),
+                null, null, _ => true, () => new SetupHeatmapRenderer(_ => null), a => Dispatcher.UIThread.Post(a),
                 notes: new ScoutingReportNotesStore(null), runSection: _ => PlayerStatsTests._inline, roundFacts: cache.RoundFacts(),
                 analysisFacts: facts, openPlayerOverview: (_, _) => true);
             vm.SelectedTeam = vm.Teams.Single(t => t.Id == teamB);
