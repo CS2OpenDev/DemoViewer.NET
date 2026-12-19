@@ -7,8 +7,10 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Styling;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using DemoViewer.NET.Extensions;
+using DemoViewer.NET.Extensions.Sdk;
 using DemoViewer.NET.Extensions.StratBook.Modules.ScoutingReport;
 using DemoViewer.NET.Extensions.StratBook.Services.RoundIndex;
 using DemoViewer.NET.Extensions.StratBook.Services.Teams;
@@ -168,21 +170,30 @@ public class ScoutingReportShellRenderTests
             {
                 using SyntheticTeam team = await SyntheticTeam.Create();
                 List<TaskCompletionSource> held = [];
+                // The strip's layers read Round Facts on the thread pool, not through the sections held below, and
+                // share one read per team. Unheld, a read that finished before the UI thread reached the next
+                // layer landed it as ready and the strip stopped being all skeletons. Held, it stays loading.
+                using HeldRoundFacts facts = new(new RoundFactsSource(team.Cache));
                 using ScoutingReportTabViewModel vm = team.Tab(new QueuedPost(), _ => _ =>
                 {
                     TaskCompletionSource never = new();
                     held.Add(never);
                     return never.Task;
-                });
+                }, roundFacts: facts);
                 vm.SelectedTeam = vm.Teams.Single(t => t.Id == team.TeamA);
                 Window window = Show(vm, width, 1800, theme);
-                UxConsistencyRenderTests.Save(window, $"p4-scouting-loading-{theme}-{width}.png");
-                int skel = window.GetVisualDescendants().OfType<Border>()
-                    .Count(b => b.Classes.Contains("skel") && b.IsEffectivelyVisible);
-                (bool, string, bool, int, bool) seen = (vm.Layers.Inspector.IsBuilding, vm.Layers.StageNote,
-                    vm.Layers.StripMinis.All(m => m.IsBuilding), skel, vm.Maps.All(m => m.IsReading));
-                window.Close();
-                return seen;
+                try
+                {
+                    UxConsistencyRenderTests.Save(window, $"p4-scouting-loading-{theme}-{width}.png");
+                    int skel = window.GetVisualDescendants().OfType<Border>()
+                        .Count(b => b.Classes.Contains("skel") && b.IsEffectivelyVisible);
+                    return (vm.Layers.Inspector.IsBuilding, vm.Layers.StageNote,
+                        vm.Layers.StripMinis.All(m => m.IsBuilding), skel, vm.Maps.All(m => m.IsReading));
+                }
+                finally
+                {
+                    window.Close();
+                }
             }));
 
         using (Assert.Multiple())
@@ -372,7 +383,8 @@ public class ScoutingReportShellRenderTests
         /// <summary>The tab over the team, with every source a desktop host gives it but the grenade index.</summary>
         public ScoutingReportTabViewModel Tab(QueuedPost posted, Func<string, Func<Action, Task>>? runSection = null,
             ScoutingReportNotesStore? notes = null, Action<IReadOnlyList<string>>? requestDemos = null,
-            Func<DateTime>? now = null, ScoutingReportLoads? loads = null, Func<string, bool>? openUri = null) =>
+            Func<DateTime>? now = null, ScoutingReportLoads? loads = null, Func<string, bool>? openUri = null,
+            IRoundFacts? roundFacts = null) =>
             new(Teams, Cache.Library(), new VetoHistoryStore(null), isBrowser: false,
                 heatmaps: new SetupHeatmapService(Teams, Cache.Library(), Cache.RoundFacts(), Store, Sources.FingerprintFor),
                 post: posted.Post,
@@ -381,7 +393,7 @@ public class ScoutingReportShellRenderTests
                 notes: notes ?? new ScoutingReportNotesStore(null),
                 runSection: runSection ?? (_ => _inline),
                 roundIndex: Store,
-                roundFacts: new RoundFactsSource(Cache),
+                roundFacts: roundFacts ?? new RoundFactsSource(Cache),
                 positionsFingerprint: Sources.FingerprintFor,
                 now: now ?? (() => new DateTime(2026, 3, 18)),
                 requestDemos: requestDemos,
@@ -658,5 +670,60 @@ public class ScoutingReportShellRenderTests
             ],
             Timeouts = [new RoundTimeout(Freeze(6) - 900, Freeze(6) - 200, 3, false, 3, 3, 2, 3, 6)]
         };
+    }
+}
+
+/// <summary>
+///     Round Facts whose reads wait, off the UI thread, until the test is done: work the view model starts on the
+///     thread pool stays in flight however fast the machine is. Reads on the UI thread go straight through, so
+///     nothing there can block. Disposing lets the waiting reads finish.
+/// </summary>
+internal sealed class HeldRoundFacts(IRoundFacts inner) : IRoundFacts, IDisposable
+{
+    private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public int Schema => inner.Schema;
+
+    public event Action<string>? Updated
+    {
+        add => inner.Updated += value;
+        remove => inner.Updated -= value;
+    }
+
+    public RoundFactsRows? TryGet(string demoPath)
+    {
+        Hold();
+        return inner.TryGet(demoPath);
+    }
+
+    public RoundFacts? RoundAt(string demoPath, int frameClockTick)
+    {
+        Hold();
+        return inner.RoundAt(demoPath, frameClockTick);
+    }
+
+    public int? MatchRound(string demoPath, int round)
+    {
+        Hold();
+        return inner.MatchRound(demoPath, round);
+    }
+
+    public IReadOnlyList<FactLabel> FactsFor(string demoPath, int round, int? atTick = null)
+    {
+        Hold();
+        return inner.FactsFor(demoPath, round, atTick);
+    }
+
+    public void Dispose()
+    {
+        _released.TrySetResult();
+    }
+
+    private void Hold()
+    {
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            _released.Task.Wait();
+        }
     }
 }
