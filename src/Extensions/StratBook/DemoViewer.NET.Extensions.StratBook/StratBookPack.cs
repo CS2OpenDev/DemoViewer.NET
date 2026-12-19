@@ -638,6 +638,7 @@ public sealed class StratBookPack : IExtension
                 () => settings.GrenadesBackgroundIndex,
                 () => Host(sp).Shell.CurrentDemoPath,
                 () => settings.TrajectoryStride,
+                Host(sp).Post,
                 enabled: () => features.IsEnabled(PackFeatureId));
             sp.GetRequiredService<StratBookPackInstances>().GrenadeWalk = built;
             built.Passes = Host(sp).Passes;
