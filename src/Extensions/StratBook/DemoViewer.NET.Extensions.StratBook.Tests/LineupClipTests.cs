@@ -863,6 +863,7 @@ public class LineupClipTests
                 present = true;
                 await Assert.That(service.Plan()).IsEqualTo(0);
                 await Assert.That(service.Evicted).IsEquivalentTo([jobs[1].Stem], CollectionOrdering.Matching);
+                await service.SweepTask;
             }
 
             using LineupClipService impatient = new(() => present ? [cluster] : [], PackStores.At(clips), () => true,
@@ -871,6 +872,9 @@ public class LineupClipTests
             present = false;
             impatient.Plan();
             await Assert.That(impatient.Evicted).IsEmpty();
+            // With no grace the sweep deletes the orphaned pair in the background. The cleanup below waits for
+            // it: Windows refuses to delete a file that another thread is deleting.
+            await impatient.SweepTask;
         }
         finally
         {
