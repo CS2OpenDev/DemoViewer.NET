@@ -1,5 +1,6 @@
 #region
 
+using Avalonia.Threading;
 using DemoViewer.NET.Configuration;
 using DemoViewer.NET.Modules.Library;
 using DemoViewer.NET.Services;
@@ -75,19 +76,27 @@ public class FirstRunWizardLibraryTests
         try
         {
             SettingsService settings = new(cfgDir);
-            using DemoLibraryService library = new(_inline, libJson, settings);
-            LibraryTabViewModel tab = LibraryTab(library);
-            await Assert.That(tab.HasNoFolders).IsTrue();
+            // The Library tab is a view-model, so this runs on the UI thread and the library posts its
+            // changes there, as the app's does. With an inline post the scan, which resumes on pool threads,
+            // updated the library's entries and the tab built over them off the UI thread.
+            await HeadlessSession.RunOnUi(async () =>
+            {
+                using DemoLibraryService library = new(a => Dispatcher.UIThread.Post(a), libJson, settings);
+                LibraryTabViewModel tab = LibraryTab(library);
+                await Assert.That(tab.HasNoFolders).IsTrue();
 
-            FirstRunWizardViewModel wizard = Wizard(settings, replays);
-            wizard.AddDetectedFolderCommand.Execute(null);
-            wizard.AddDetectedFolderCommand.Execute(null);
-            wizard.FinishCommand.Execute(null);
+                FirstRunWizardViewModel wizard = Wizard(settings, replays);
+                wizard.AddDetectedFolderCommand.Execute(null);
+                wizard.AddDetectedFolderCommand.Execute(null);
+                wizard.FinishCommand.Execute(null);
 
-            await Assert.That(tab.Folders.Count(f => f == replays)).IsEqualTo(1)
-                .Because("the Library tab shows the wizard's folder without a restart, once");
-            await Assert.That(tab.HasNoFolders).IsFalse();
-            await WaitForAsync(() => library.Entries.Count == 1, "the wizard's folder to be scanned");
+                // The folder reaches the tab through the library's posted change, a dispatcher turn later.
+                await WaitForAsync(() => !tab.HasNoFolders, "the wizard's folder to reach the Library tab");
+                await Assert.That(tab.Folders.Count(f => f == replays)).IsEqualTo(1)
+                    .Because("the Library tab shows the wizard's folder without a restart, once");
+                await Assert.That(tab.HasNoFolders).IsFalse();
+                await WaitForAsync(() => library.Entries.Count == 1, "the wizard's folder to be scanned");
+            });
 
             SettingsService restarted = new(cfgDir);
             using DemoLibraryService relaunched = new(_inline, libJson, restarted);
