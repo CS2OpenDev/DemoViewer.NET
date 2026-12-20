@@ -27,6 +27,20 @@ public class TransferQueueTests
     private static DemoProcessingQueue NewQueue(HeavyJobGate gate) =>
         new(gate, a => a(), _ => SyntheticDemo(), _ => SyntheticDemo(), () => Task.CompletedTask);
 
+    private static async Task WaitForAsync(Func<bool> condition, string what, int timeoutMs = 5000)
+    {
+        DateTime deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (!condition())
+        {
+            if (DateTime.UtcNow > deadline)
+            {
+                throw new TimeoutException($"timed out waiting for {what}");
+            }
+
+            await Task.Delay(5);
+        }
+    }
+
     private static async Task<bool> EndsCancelledAsync(Task task)
     {
         try
@@ -79,7 +93,10 @@ public class TransferQueueTests
             }, sink, false, CancellationToken.None)
             .WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
 
-        DemoQueueItemSnapshot item = queue.Snapshot().Single(s => s.Kind == QueueJobKind.DataTransfer);
+        // The body hands the caller its result before the queue marks the row done, so wait for the row.
+        DemoQueueItemSnapshot Row() => queue.Snapshot().Single(s => s.Kind == QueueJobKind.DataTransfer);
+        await WaitForAsync(() => Row().State != DemoQueueItemState.Running, "the transfer row to finish");
+        DemoQueueItemSnapshot item = Row();
         using (Assert.Multiple())
         {
             await Assert.That(value).IsEqualTo("done");
