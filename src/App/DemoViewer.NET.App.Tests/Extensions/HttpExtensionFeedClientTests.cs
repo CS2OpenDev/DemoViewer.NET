@@ -46,13 +46,21 @@ public class HttpExtensionFeedClientTests
     [Test]
     public async Task Download_ThatStopsArriving_IsAStalledTransfer_NotACancellation()
     {
+        // The first three chunks arrive at once and the fourth never does. Only the manual clock can fire the
+        // stall, and only once the fourth read is the one waiting. A real clock with paced chunks fired it before
+        // any byte arrived when a busy thread pool held up the first read past the budget.
+        ManualTimers clock = new();
         byte[] chunk = new byte[1024];
-        using PacedHandler handler = new(chunks: 20, chunk, pace: TimeSpan.FromMilliseconds(10), stallAfter: 3);
-        using HttpExtensionFeedClient client = new(handler, TimeSpan.FromSeconds(5), TimeSpan.FromMilliseconds(300));
+        using PacedHandler handler = new(chunks: 20, chunk, pace: TimeSpan.Zero, stallAfter: 3);
+        using HttpExtensionFeedClient client = new(handler, TimeSpan.FromSeconds(5), TimeSpan.FromMilliseconds(300),
+            clock);
         using MemoryStream destination = new();
 
-        ExtensionDownloadException? ex = await Assert.ThrowsAsync<ExtensionDownloadException>(() =>
-            client.DownloadAsync(_url, destination, 20 * 1024, null, CancellationToken.None));
+        Task download = client.DownloadAsync(_url, destination, 20 * 1024, null, CancellationToken.None);
+        await handler.Stalled.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await WaitForOneTimer(clock);
+        clock.Advance(TimeSpan.FromMilliseconds(300));
+        ExtensionDownloadException? ex = await Assert.ThrowsAsync<ExtensionDownloadException>(() => download);
 
         using (Assert.Multiple())
         {
@@ -206,6 +214,9 @@ public class HttpExtensionFeedClientTests
         TimeSpan? headerDelay = null,
         Action? onChunk = null) : HttpMessageHandler
     {
+        /// <summary>Completes when a read reaches the chunk that never arrives.</summary>
+        public TaskCompletionSource Stalled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
             CancellationToken cancellationToken)
         {
@@ -216,12 +227,18 @@ public class HttpExtensionFeedClientTests
 
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new StreamContent(new PacedStream(chunks, chunk, pace, stallAfter, onChunk))
+                Content = new StreamContent(new PacedStream(chunks, chunk, pace, stallAfter, onChunk, Stalled))
             };
         }
     }
 
-    private sealed class PacedStream(int chunks, byte[] chunk, TimeSpan pace, int? stallAfter, Action? onChunk) : Stream
+    private sealed class PacedStream(
+        int chunks,
+        byte[] chunk,
+        TimeSpan pace,
+        int? stallAfter,
+        Action? onChunk,
+        TaskCompletionSource stalled) : Stream
     {
         private int _served;
 
@@ -246,6 +263,7 @@ public class HttpExtensionFeedClientTests
 
             if (stallAfter is { } stall && _served >= stall)
             {
+                stalled.TrySetResult();
                 await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
             }
 
