@@ -1,5 +1,6 @@
 #region
 
+using Avalonia.Threading;
 using CS2DemoKit.Parser;
 using DemoViewer.NET.Configuration;
 using DemoViewer.NET.Models;
@@ -49,7 +50,9 @@ public class ParserSessionRestoreTests
                 }
 
                 using HeavyJobGate gate = new();
-                using DemoProcessingQueue queue = new(gate, run => run(),
+                // The queue posts its changes to the UI thread, as the app's does. An inline post raised them on the
+                // parse thread, where the shell's queue status rows were rebuilt while the UI thread read them.
+                using DemoProcessingQueue queue = new(gate, a => Dispatcher.UIThread.Post(a),
                     parseBytes: _ => SyntheticParsedDemo.Create(frames), compactHeap: () => Task.CompletedTask);
                 MainViewModel vm = new(library: TestLibraries.Empty(), settingsService: svc, heavyJobGate: gate,
                     processingQueue: queue);

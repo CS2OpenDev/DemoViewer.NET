@@ -1,5 +1,6 @@
 #region
 
+using Avalonia.Threading;
 using CS2DemoKit.Parser;
 using DemoViewer.NET.Services;
 using DemoViewer.NET.Services.DemoProcessing;
@@ -66,7 +67,9 @@ public class ShellOpenAbandonTests
             await HeadlessSession.RunOnUi(async () =>
             {
                 using HeavyJobGate gate = new();
-                using DemoProcessingQueue queue = new(gate, run => run(), parseBytes: _ => DemoWithFrames(),
+                // The queue posts its changes to the UI thread, as the app's does. An inline post raised them on the
+                // parse thread, where the shell's queue status rows were rebuilt while the UI thread read them.
+                using DemoProcessingQueue queue = new(gate, a => Dispatcher.UIThread.Post(a), parseBytes: _ => DemoWithFrames(),
                     compactHeap: () => Task.CompletedTask);
                 MainViewModel vm = new(library: TestLibraries.Empty(), heavyJobGate: gate, processingQueue: queue);
 
@@ -107,7 +110,7 @@ public class ShellOpenAbandonTests
                 using ManualResetEventSlim parsing = new();
                 using ManualResetEventSlim release = new();
                 using HeavyJobGate gate = new();
-                using DemoProcessingQueue queue = new(gate, run => run(), parseBytes: _ =>
+                using DemoProcessingQueue queue = new(gate, a => Dispatcher.UIThread.Post(a), parseBytes: _ =>
                     {
                         parsing.Set();
                         release.Wait(TimeSpan.FromSeconds(30));
@@ -147,7 +150,7 @@ public class ShellOpenAbandonTests
             await HeadlessSession.RunOnUi(async () =>
             {
                 using HeavyJobGate gate = new();
-                using DemoProcessingQueue queue = new(gate, run => run(),
+                using DemoProcessingQueue queue = new(gate, a => Dispatcher.UIThread.Post(a),
                     parseBytes: bytes => bytes.Span[0] == 1
                         ? DemoWithFrames()
                         : throw new InvalidDataException("not a demo"),

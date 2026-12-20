@@ -1,5 +1,6 @@
 #region
 
+using Avalonia.Threading;
 using System.Runtime.CompilerServices;
 using CS2DemoKit.Parser;
 using DemoViewer.NET.Modules;
@@ -37,7 +38,9 @@ public class MemoryReleaseWiredTests
         await HeadlessSession.RunOnUi(async () =>
         {
             HeavyJobGate gate = new();
-            DemoProcessingQueue queue = new(gate, a => a());
+            // The queue posts its changes to the UI thread, as the app's does. An inline post raised them on the
+            // parse thread, where the shell's queue status rows were rebuilt while the UI thread read them.
+            DemoProcessingQueue queue = new(gate, a => Dispatcher.UIThread.Post(a));
             DemoScheduler coordinator = new([], queue, () => []);
 
             MainViewModel? vm = new(
@@ -93,7 +96,7 @@ public class MemoryReleaseWiredTests
         await HeadlessSession.RunOnUi(async () =>
         {
             HeavyJobGate gate = new();
-            DemoProcessingQueue queue = new(gate, a => a());
+            DemoProcessingQueue queue = new(gate, a => Dispatcher.UIThread.Post(a));
             DemoScheduler coordinator = new([], queue, () => []);
             MainViewModel? vm = new(
                 library: TestLibraries.Empty(),
