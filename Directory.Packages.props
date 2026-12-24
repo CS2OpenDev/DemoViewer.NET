@@ -58,7 +58,7 @@
              5.4.0 is the newest stable 5.x, confirmed with `dotnet package search` at implementation. -->
         <PackageVersion Include="FFMpegCore" Version="5.5.0" />
         <PackageVersion Include="Msagl" Version="1.2.1" />
-        <PackageVersion Include="YamlDotNet" Version="16.3.0" />
+        <PackageVersion Include="YamlDotNet" Version="18.1.2" />
         <!--
             The demo parser and analysis engine. These were in-repo projects until 2026-08-17; they
             now live at github.com/CS2OpenDev/CS2DemoKit and this app is one consumer among others.

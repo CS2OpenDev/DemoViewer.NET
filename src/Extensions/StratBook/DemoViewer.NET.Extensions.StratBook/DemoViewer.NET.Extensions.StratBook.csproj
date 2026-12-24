@@ -43,6 +43,9 @@
         <!-- The SDK carries CS2DemoKit.Parser and not Analysis, so the pack's evaluators, rulesets, clip
              models and diagnostics need this one named here. -->
         <PackageReference Include="CS2DemoKit.Analysis"/>
+        <!-- CS2DemoKit.Analysis 0.15.1 asks for YamlDotNet 16.3.0, which has GHSA-r5w3-c3gf-w53h; naming it
+             here lifts it to the central version. Drop this once the engine depends on 18.1.2 or later. -->
+        <PackageReference Include="YamlDotNet"/>
         <PackageReference Include="Microsoft.Extensions.DependencyInjection"/>
         <PackageReference Include="Microsoft.Extensions.Logging"/>
         <PackageReference Include="Microsoft.Extensions.Options"/>
