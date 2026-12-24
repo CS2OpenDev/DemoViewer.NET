@@ -36,5 +36,8 @@
         <Compile Include="../../src/Testing/DemoViewer.NET.TestSupport/MemorySampler.cs" Link="MemorySampler.cs"/>
         <PackageReference Include="CS2DemoKit.Parser"/>
         <PackageReference Include="CS2DemoKit.Analysis"/>
+        <!-- CS2DemoKit.Analysis 0.15.1 asks for YamlDotNet 16.3.0, which has GHSA-r5w3-c3gf-w53h; naming it
+             here lifts it to the central version. Drop this once the engine depends on 18.1.2 or later. -->
+        <PackageReference Include="YamlDotNet"/>
     </ItemGroup>
 </Project>
