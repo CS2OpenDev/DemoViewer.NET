@@ -64,13 +64,23 @@ public class DemoLibraryCacheRepairTests
     // Writes a library.json holding the folder plus one cache row per stub demo, keyed on the real
     // (path, size, mtime) so the row is a genuine cache HIT. A mis-keyed row is silently ignored and
     // would make every one of these tests pass for the wrong reason.
-    private static string SeedLibrary(string dir, params (string Name, Action<DemoLibraryCacheEntry> Row)[] demos)
+    private static string SeedLibrary(string dir, params (string Name, Action<DemoLibraryCacheEntry> Row)[] demos) =>
+        SeedLibraryAt(dir, null, demos);
+
+    // As SeedLibrary, with every demo file's write time set first, so the row is keyed on that time.
+    private static string SeedLibraryAt(string dir, DateTime? modified,
+        params (string Name, Action<DemoLibraryCacheEntry> Row)[] demos)
     {
         List<DemoLibraryCacheEntry> rows = [];
         foreach ((string name, Action<DemoLibraryCacheEntry> configure) in demos)
         {
             string path = Path.Combine(dir, name);
             File.WriteAllBytes(path, [1, 2, 3]);
+            if (modified is { } at)
+            {
+                File.SetLastWriteTime(path, at);
+            }
+
             FileInfo fi = new(path);
 
             DemoLibraryCacheEntry row = new()
@@ -83,7 +93,9 @@ public class DemoLibraryCacheRepairTests
                 Players = ["alpha", "bravo"],
                 DurationSeconds = 100,
                 FullyIndexed = true,
-                ScoreComputed = true
+                ScoreComputed = true,
+                // A row today's tier 2 wrote. A test about an older reader clears it in configure.
+                ScoreReader = DemoLibraryService.CurrentScoreReader
             };
             configure(row);
             rows.Add(row);
@@ -213,6 +225,148 @@ public class DemoLibraryCacheRepairTests
         {
             Cleanup(dir);
         }
+    }
+
+    /// <summary>
+    ///     A score the 0.15.0 reader wrote for a demo recorded after the fixed8 update is re-read automatically,
+    ///     once. 13-0 is the dangerous shape: it passes every value check, so only the reader stamp can catch
+    ///     it. Measured over three launches, because two cannot tell "terminated" from "terminates later".
+    /// </summary>
+    [Test]
+    public async Task ScoreFromAnOlderReader_OnAPostUpdateDemo_IsReReadOnce()
+    {
+        string dir = TempRoot();
+        try
+        {
+            string dataPath = SeedLibraryAt(dir, new DateTime(2026, 11, 14), ("fixed8.dem", r =>
+            {
+                r.CtScore = 13;
+                r.Score = 0;
+                r.ScoreReader = null;
+            }));
+
+            int first = await LaunchAsync(dataPath, _ => ScorelessDemo());
+            DemoLibraryCacheEntry row = ReadRows(dataPath).Single();
+            int second = await LaunchAsync(dataPath);
+            int third = await LaunchAsync(dataPath);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(first).IsEqualTo(1).Because("the older reader misread demos from after the update");
+                await Assert.That(row.ScoreReader).IsEqualTo(DemoLibraryService.CurrentScoreReader)
+                    .Because("the re-derivation records which reader produced the score");
+                await Assert.That(row.CtScore).IsNull()
+                    .Because("the re-derived result replaces the old score, whatever it is");
+                await Assert.That(second).IsEqualTo(0).Because("a re-read row is never owed again");
+                await Assert.That(third).IsEqualTo(0);
+            }
+        }
+        finally
+        {
+            Cleanup(dir);
+        }
+    }
+
+    /// <summary>
+    ///     Demos from before the update decode identically under both readers, so an unstamped row for one is
+    ///     trusted as it is. Re-reading them would be the whole library on the first launch after upgrade.
+    /// </summary>
+    [Test]
+    public async Task ScoreFromAnOlderReader_OnAPreUpdateDemo_IsNotReRead()
+    {
+        string dir = TempRoot();
+        try
+        {
+            string dataPath = SeedLibraryAt(dir, new DateTime(2026, 10, 20), ("old.dem", r =>
+            {
+                r.CtScore = 13;
+                r.Score = 9;
+                r.ScoreReader = null;
+            }));
+
+            int first = await LaunchAsync(dataPath);
+            DemoLibraryCacheEntry row = ReadRows(dataPath).Single();
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(first).IsEqualTo(0);
+                await Assert.That(row.CtScore).IsEqualTo(13);
+                await Assert.That(row.Score).IsEqualTo(9);
+            }
+        }
+        finally
+        {
+            Cleanup(dir);
+        }
+    }
+
+    /// <summary>
+    ///     A side no match can reach is refused at the read boundary like a half score: the card shows
+    ///     "score ?" instead of 509057, and the row stays as written. Stamped by the current reader, so only
+    ///     the range check is in play, and it must not start a parse by itself.
+    /// </summary>
+    [Test]
+    public async Task ImpossibleScore_IsWithheldFromTheCard_AndStartsNoParse()
+    {
+        string dir = TempRoot();
+        try
+        {
+            string dataPath = SeedLibrary(dir, ("misread.dem", r =>
+            {
+                r.CtScore = 509057;
+                r.Score = 0;
+            }));
+
+            int first = await LaunchAsync(dataPath);
+
+            using DemoLibraryService svc = new(_inline, dataPath);
+            await svc.RescanAsync();
+            DemoEntry entry = svc.Entries.Single();
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(first).IsEqualTo(0);
+                await Assert.That(entry.CtScore).IsNull();
+                await Assert.That(entry.HasScore).IsFalse();
+                await Assert.That(entry.NeedsScoreRepair).IsTrue();
+                await Assert.That(ReadRows(dataPath).Single().CtScore).IsEqualTo(509057)
+                    .Because("the row is left as written, as for a half score");
+            }
+        }
+        finally
+        {
+            Cleanup(dir);
+        }
+    }
+
+    [Test]
+    [Arguments(13, 7, true)]
+    [Arguments(19, 17, true)]
+    [Arguments(40, 38, true)]
+    [Arguments(41, 39, false)]
+    [Arguments(509057, 0, false)]
+    [Arguments(-34, 13, false)]
+    [Arguments(0, 0, false)]
+    public async Task ScoreCoherence_RefusesSidesNoMatchCanReach(int ct, int t, bool coherent) =>
+        await Assert.That(DemoLibraryService.IsScoreResultCoherent(ct, t, null, null)).IsEqualTo(coherent);
+
+    [Test]
+    [Arguments(null, 2026, 11, 14, true)]
+    [Arguments(1, 2026, 11, 14, true)]
+    [Arguments(2, 2026, 11, 14, false)]
+    [Arguments(null, 2026, 11, 10, false)]
+    public async Task NeedsScoreReread_OnlyOlderReadersOnPostUpdateDemos(int? reader, int y, int m, int d, bool owed)
+    {
+        DemoLibraryCacheEntry row = new()
+        {
+            Path = "x.dem",
+            ModifiedTicks = new DateTime(y, m, d).Ticks,
+            FullyIndexed = true,
+            ScoreComputed = true,
+            ScoreReader = reader
+        };
+
+        await Assert.That(DemoLibraryService.NeedsScoreReread(row)).IsEqualTo(owed);
     }
 
     /// <summary>

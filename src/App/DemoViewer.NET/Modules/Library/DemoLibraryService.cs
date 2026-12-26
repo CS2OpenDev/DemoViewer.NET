@@ -2230,7 +2230,7 @@ public sealed class DemoLibraryService : IDisposable, IDemoEvaluator
             // that writes the stamp, and every pass that runs after it waits on it.
             if (entry.FilledFrom is null
                 && (entry.State != DemoIndexState.Indexed || cached is not { ScoreComputed: true }
-                    || !HasParseStamp(path)))
+                    || NeedsScoreReread(cached) || !HasParseStamp(path)))
             {
                 if (holdBack?.Contains(path) != true)
                 {
@@ -2509,6 +2509,7 @@ public sealed class DemoLibraryService : IDisposable, IDemoEvaluator
             c.CtClan = ctClan;
             c.Clan = tClan;
             c.ScoreComputed = true;
+            c.ScoreReader = CurrentScoreReader;
             c.FullyIndexed = true;
         });
 
@@ -2723,7 +2724,11 @@ public sealed class DemoLibraryService : IDisposable, IDemoEvaluator
     {
         if (ctScore is { } ct && tScore is { } t)
         {
-            return ct + t > 0; // both sides resolved: clans may legitimately be one-sided or absent
+            // Both sides resolved: clans may legitimately be one-sided or absent. A side outside the range a
+            // match can reach is a misread, not a score (CS2DemoKit 0.15.0 on the fixed8 demos wrote 509057
+            // and -34); the write boundary nulls it through this same check, so a re-derivation never stores
+            // one and the loop guard below still holds.
+            return ct + t > 0 && ct is >= 0 and <= MaxPlausibleTeamScore && t is >= 0 and <= MaxPlausibleTeamScore;
         }
 
         // Neither side resolved. The extractor bails BEFORE it can have kept a clan, so a clan without a
@@ -2731,6 +2736,36 @@ public sealed class DemoLibraryService : IDisposable, IDemoEvaluator
         return ctScore is null && tScore is null
             && string.IsNullOrWhiteSpace(ctClan) && string.IsNullOrWhiteSpace(tClan);
     }
+
+    /// <summary>
+    ///     The score reader this build's tier 2 stamps on a row (<see cref="DemoLibraryCacheEntry.ScoreReader" />).
+    ///     Bump it when a parser fix changes what the final-score replay reads, and widen
+    ///     <see cref="NeedsScoreReread" /> to the demos the old reader got wrong.
+    ///     <para>
+    ///         2: CS2DemoKit 0.15.1. The November 2026 game update encoded every 8-bit field as fixed8, which
+    ///         0.15.0 read as a varint; the entity stream misaligned and <c>CCSTeam.m_iScore</c> came back as
+    ///         whatever bits sat there. Unstamped rows are reader 1.
+    ///     </para>
+    /// </summary>
+    internal const int CurrentScoreReader = 2;
+
+    /// <summary>The most rounds one side can have won in a match this library would hold, with room for overtimes.</summary>
+    internal const int MaxPlausibleTeamScore = 40;
+
+    // The fixed8 update landed between 2026-11-11 and 11-13. A demo written before it decodes identically under
+    // both readers (an A/B of 42 demos gave the same entity-state digests), so only later files need reading again.
+    private static readonly long FixedEightUpdateTicks = new DateTime(2026, 11, 11).Ticks;
+
+    /// <summary>
+    ///     Was this row's score read by a reader known to misread its demo? Such a row joins the tier-2 backlog
+    ///     once; the re-derivation stamps <see cref="CurrentScoreReader" />, so it is never owed again whatever it
+    ///     produced. The file's write time stands in for the recording date: a copy made later is re-read for
+    ///     nothing, which costs a parse and changes no score.
+    /// </summary>
+    internal static bool NeedsScoreReread(DemoLibraryCacheEntry row) =>
+        row is { FullyIndexed: true, ScoreComputed: true }
+        && (row.ScoreReader ?? 1) < CurrentScoreReader
+        && row.ModifiedTicks >= FixedEightUpdateTicks;
 
     // Does this hydrated row hold a score the extractor could not have produced? PURE: it deliberately
     // mutates nothing (see the note in ApplyCache for why repairing the row in place is unsafe). The row is
