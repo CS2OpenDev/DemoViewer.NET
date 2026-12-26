@@ -549,6 +549,42 @@ public partial class LibraryTabViewModel : ObservableObject, IWorkspaceTabViewMo
     }
 
     /// <summary>
+    ///     Raised by a demo's right-click "See Overview". The shell renders that demo's CACHED record on Match
+    ///     Overview and switches to the tab. Like <see cref="DemoPreviewRequested" />, it reads the cache and
+    ///     starts nothing: the .dem file is not opened.
+    /// </summary>
+    public event Action<DemoEntry>? DemoOverviewRequested;
+
+    /// <summary>
+    ///     Opens the report dialog for a demo, given its path. Null where a report would have nowhere to be
+    ///     stored (the browser host), which hides the right-click entry.
+    /// </summary>
+    public Action<string>? ErrorReportOpener { get; set; }
+
+    /// <summary>Whether the right-click menu offers "Report Issue".</summary>
+    public bool CanReportIssue => ErrorReportOpener is not null;
+
+    [RelayCommand]
+    private void SeeOverview(DemoEntry? entry)
+    {
+        entry ??= SelectedEntry;
+        if (entry is not null)
+        {
+            DemoOverviewRequested?.Invoke(entry);
+        }
+    }
+
+    [RelayCommand]
+    private void ReportIssue(DemoEntry? entry)
+    {
+        entry ??= SelectedEntry;
+        if (entry is not null)
+        {
+            ErrorReportOpener?.Invoke(entry.FilePath);
+        }
+    }
+
+    /// <summary>
     ///     The primary "Open Demo…" call-to-action: routes through the shell's shared file picker
     ///     (<c>OpenFileAsync</c> → <c>LoadDemoFromBytesAsync</c>), the same funnel the toolbar and Parser
     ///     empty-state buttons use, so every open records exactly one recent. No-op when no picker is wired

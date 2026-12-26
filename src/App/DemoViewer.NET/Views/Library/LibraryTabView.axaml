@@ -398,6 +398,15 @@
                                         <DataTemplate x:DataType="model:DemoEntry">
                                             <Border Classes="demoCard" DoubleTapped="OnDemoActivated" Tag="{Binding}"
                                                     ClipToBounds="True">
+                                                    <Border.ContextMenu>
+                                                        <ContextMenu Opening="OnEntryMenuOpening">
+                                                            <MenuItem Header="Open" Click="OnOpenEntryClick" />
+                                                            <MenuItem Header="See Overview" Click="OnSeeOverviewClick"
+                                                                      ToolTip.Tip="Show this demo's saved results on Match Overview without opening it" />
+                                                            <MenuItem Header="Copy Demo Path" Click="OnCopyDemoPathClick" />
+                                                            <MenuItem Header="Report Issue" Tag="report" Click="OnReportIssueClick" />
+                                                        </ContextMenu>
+                                                    </Border.ContextMenu>
                                                 <Panel>
                                                     <!-- Dark base so the radar's transparent surround reads neutral (not accent-
                                          tinted), and so a map with no baked radar falls back to the clean dark card. -->
@@ -584,6 +593,15 @@
                                     <Border Classes="listRow" BorderBrush="{DynamicResource HexRowSeparator}"
                                             BorderThickness="0 0 0 1" Padding="12 6"
                                             DoubleTapped="OnDemoActivated" Tag="{Binding}">
+                                        <Border.ContextMenu>
+                                            <ContextMenu Opening="OnEntryMenuOpening">
+                                                <MenuItem Header="Open" Click="OnOpenEntryClick" />
+                                                <MenuItem Header="See Overview" Click="OnSeeOverviewClick"
+                                                          ToolTip.Tip="Show this demo's saved results on Match Overview without opening it" />
+                                                <MenuItem Header="Copy Demo Path" Click="OnCopyDemoPathClick" />
+                                                <MenuItem Header="Report Issue" Tag="report" Click="OnReportIssueClick" />
+                                            </ContextMenu>
+                                        </Border.ContextMenu>
                                         <Grid ColumnDefinitions="120,*,90,90,90">
                                             <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6">
                                                 <!-- Leading dot doubles as the busy indicator: pulses while THIS row's
