@@ -552,7 +552,7 @@
                                                             IsVisible="{Binding NeedsScoreRepair}"
                                                             Background="{DynamicResource LibraryCardBadgeBg}"
                                                             CornerRadius="4" Padding="6 1"
-                                                            ToolTip.Tip="This demo's cached score was stored in a format that no longer loads. Use “Re-derive scores” in the toolbar to rebuild it.">
+                                                            ToolTip.Tip="This demo’s cached score can’t be trusted: it is incomplete or outside what a match can reach. Use “Re-derive scores” in the toolbar to rebuild it.">
                                                         <TextBlock Text="score ?"
                                                                    Foreground="{DynamicResource LibraryCardTextFaint}"
                                                                    FontSize="11" />
