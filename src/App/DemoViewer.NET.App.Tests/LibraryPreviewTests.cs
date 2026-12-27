@@ -107,6 +107,79 @@ public class LibraryPreviewTests
     }
 
     /// <summary>
+    ///     The right-click "See Overview": the same cache render as a selection, plus the tab. It must not open,
+    ///     parse or queue anything either.
+    /// </summary>
+    [Test]
+    public async Task SeeOverview_RendersTheCachedRecord_OnMatchOverview_WithoutOpening()
+    {
+        await HeadlessSession.RunOnUi(async () =>
+        {
+            (MainViewModel vm, DemoCacheStore cache, string root) = Shell();
+            try
+            {
+                const string Path = "/demos/menu.dem";
+                cache.Update(Path, 4096, new DateTime(2026, 7, 1, 0, 0, 0, DateTimeKind.Utc).Ticks, r =>
+                {
+                    r.Map = "de_mirage";
+                    r.Players = [new CachedPlayerInfo { Slot = 0, Name = "s1mple", Team = 3 }];
+                    DemoCacheStore.StampParse(r);
+                });
+
+                vm.LibraryTab.SeeOverviewCommand.Execute(Entry(Path));
+
+                using (Assert.Multiple())
+                {
+                    await Assert.That(vm.SelectedTab?.TabId).IsEqualTo("builtin.matchoverview");
+                    await Assert.That(vm.MatchOverviewTab.Mode).IsEqualTo(OverviewMode.Cached);
+                    await Assert.That(vm.MatchOverviewTab.SubjectKey).IsEqualTo(Path);
+                    await Assert.That(vm.MatchOverviewTab.HasContent).IsTrue();
+                    await Assert.That(vm.HasFile).IsFalse().Because("See Overview reads the cache, it does not open");
+                    await Assert.That(vm.Frames).IsEmpty();
+                    await Assert.That(vm.IsLoading).IsFalse();
+                    await Assert.That(vm.MatchOverviewTab.ParseStage.IsDone).IsFalse();
+                }
+            }
+            finally
+            {
+                Cleanup(root);
+            }
+        });
+    }
+
+    /// <summary>
+    ///     "Report Issue" reports the demo that was right-clicked, and is offered only where a report can be
+    ///     stored: this shell has no window service, so the entry stays hidden until an opener is wired.
+    /// </summary>
+    [Test]
+    public async Task ReportIssue_ReportsTheRightClickedDemo_AndIsHiddenWithoutAnOpener()
+    {
+        await HeadlessSession.RunOnUi(async () =>
+        {
+            (MainViewModel vm, _, string root) = Shell();
+            try
+            {
+                bool offeredBeforeWiring = vm.LibraryTab.CanReportIssue;
+                List<string> reported = [];
+                vm.LibraryTab.ErrorReportOpener = reported.Add;
+
+                vm.LibraryTab.ReportIssueCommand.Execute(Entry("/demos/broken.dem"));
+
+                using (Assert.Multiple())
+                {
+                    await Assert.That(offeredBeforeWiring).IsFalse();
+                    await Assert.That(vm.LibraryTab.CanReportIssue).IsTrue();
+                    await Assert.That(reported).IsEquivalentTo(["/demos/broken.dem"]);
+                }
+            }
+            finally
+            {
+                Cleanup(root);
+            }
+        });
+    }
+
+    /// <summary>
     ///     A demo the library knows but has never indexed still renders. Its NOT INDEXED state carries the
     ///     action that fixes it. Falling back to a blank page would make the un-indexed majority of a fresh
     ///     library look broken.

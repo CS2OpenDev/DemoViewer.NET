@@ -378,6 +378,14 @@ public sealed class DemoLibraryCacheEntry
     /// </summary>
     public bool ScoreComputed { get; set; }
 
+    /// <summary>
+    ///     Which score reader produced <see cref="CtScore" /> and <see cref="Score" />: the
+    ///     <c>DemoLibraryService.CurrentScoreReader</c> of the build whose tier 2 wrote them, or null for a row
+    ///     written before the stamp existed. A row behind the current reader is re-derived when the demo falls in
+    ///     the range the older reader could misread (<c>DemoLibraryService.NeedsScoreReread</c>).
+    /// </summary>
+    public int? ScoreReader { get; set; }
+
     /// <summary>True once the background full parse (tier 2) has completed for this file.</summary>
     public bool FullyIndexed { get; set; }
 

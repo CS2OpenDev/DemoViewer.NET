@@ -1,8 +1,10 @@
 #region
 
+using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using DemoViewer.NET.Modules.Library;
@@ -46,6 +48,67 @@ public partial class LibraryTabView : UserControl
             vm.OpenEntryCommand.Execute(entry);
         }
     }
+
+    // ── A demo's right-click menu ────────────────────────────────────────────────
+    // A ContextMenu inherits the card's or row's DataContext, so each item's DataContext is its DemoEntry.
+    // The entries route through code-behind because the menu's popup sits outside the view's tree, where a
+    // binding to the tab's view-model has nothing to resolve against.
+
+    private void OnEntryMenuOpening(object? sender, CancelEventArgs e)
+    {
+        if (sender is ContextMenu menu && DataContext is LibraryTabViewModel vm)
+        {
+            foreach (MenuItem item in menu.Items.OfType<MenuItem>().Where(i => i.Tag is "report"))
+            {
+                item.IsVisible = vm.CanReportIssue;
+            }
+        }
+    }
+
+    private void OnOpenEntryClick(object? sender, RoutedEventArgs e)
+    {
+        if (EntryOf(sender) is { } entry && DataContext is LibraryTabViewModel vm)
+        {
+            vm.OpenEntryCommand.Execute(entry);
+        }
+    }
+
+    private void OnSeeOverviewClick(object? sender, RoutedEventArgs e)
+    {
+        if (EntryOf(sender) is { } entry && DataContext is LibraryTabViewModel vm)
+        {
+            vm.SeeOverviewCommand.Execute(entry);
+        }
+    }
+
+    private void OnReportIssueClick(object? sender, RoutedEventArgs e)
+    {
+        if (EntryOf(sender) is { } entry && DataContext is LibraryTabViewModel vm)
+        {
+            vm.ReportIssueCommand.Execute(entry);
+        }
+    }
+
+    // The clipboard needs the visual tree, so the copy lives here rather than on the view-model.
+    private async void OnCopyDemoPathClick(object? sender, RoutedEventArgs e)
+    {
+        if (EntryOf(sender) is not { FilePath.Length: > 0 } entry
+            || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard)
+        {
+            return;
+        }
+
+        try
+        {
+            await clipboard.SetTextAsync(entry.FilePath);
+        }
+        catch (Exception)
+        {
+            // Clipboard writes are permission- or gesture-gated on some hosts.
+        }
+    }
+
+    private static DemoEntry? EntryOf(object? sender) => (sender as MenuItem)?.DataContext as DemoEntry;
 
     // The badge chip's menu: the item's Tag is its LibraryBadgeMenuEntry, and the card's entry
     // is reached by walking up from the item through the flyout's popup to the chip that opened it, whose

@@ -986,7 +986,12 @@ public partial class MainViewModel : ViewModelBase, IDisposable
         // Selecting a card (single click / arrow key) renders that demo's CACHED record on Match Overview:
         // browsing, not opening. Reads the cache and starts nothing; double-click still owns the parse.
         LibraryTab.DemoPreviewRequested += PreviewDemoFromCache;
+        LibraryTab.DemoOverviewRequested += ShowDemoOverview;
         LibraryTab.PlayerOverviewOpener = StatsTab.PlayerOverviewOpener;
+        if (_windowService is not null && _demoCache is not null)
+        {
+            LibraryTab.ErrorReportOpener = OpenErrorReportFor;
+        }
 
         // A scan finishing must reach the page that is SHOWING that demo. Without this, pressing "Compute
         // full stats" queued real work, wrote a real record, and changed nothing on screen until the user
@@ -2210,6 +2215,32 @@ public partial class MainViewModel : ViewModelBase, IDisposable
         MatchOverviewTab.LiveDemoName = LoadedDemoPath is { Length: > 0 } live
             ? Path.GetFileName(live)
             : null;
+    }
+
+    /// <summary>
+    ///     A Library demo's right-click "See Overview": the selection preview, then the tab. Starts nothing,
+    ///     exactly as <see cref="PreviewDemoFromCache" /> does. For the demo that is already open the page
+    ///     goes back to its live render, since the preview declines to replace it and the page may still be
+    ///     showing another demo the user browsed. The tour owns navigation while it runs, as on an open.
+    /// </summary>
+    private void ShowDemoOverview(DemoEntry entry)
+    {
+        bool isOpen = LoadedDemoPath is { Length: > 0 } open
+                      && (_demoCache?.SameDemo(open, entry.FilePath)
+                          ?? string.Equals(open, entry.FilePath, StringComparison.OrdinalIgnoreCase));
+        if (!isOpen)
+        {
+            PreviewDemoFromCache(entry);
+        }
+        else if (MatchOverviewTab.Mode == OverviewMode.Cached)
+        {
+            RestoreLiveMatchOverview();
+        }
+
+        if (!_tutorial.IsActive)
+        {
+            SelectTabById("builtin.matchoverview");
+        }
     }
 
     /// <summary>
