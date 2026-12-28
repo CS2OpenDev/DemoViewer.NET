@@ -16,7 +16,7 @@ namespace DemoViewer.NET.Services.Startup;
 ///         The claim is a lock file under the root opened with <see cref="FileShare.None" />, which the OS
 ///         releases when the process dies, so a crash leaves nothing that blocks the next launch. The holder
 ///         listens on a named pipe whose name is per user and per root; a second launch sends it the demo it was
-///         asked to open (or nothing, to bring the window forward) and exits.
+///         asked to open (or nothing, to bring the window forward), and exits once the holder acknowledges it.
 ///     </para>
 ///     <para>
 ///         The holder answers from the moment it takes the lock, so a held lock that does not answer belongs to
@@ -37,8 +37,15 @@ public sealed class SingleInstance : IDisposable
     // A path is a few hundred characters; anything longer than this is not one.
     private const int MaxMessageBytes = 64 * 1024;
 
+    // Ends a message, since the sender keeps the pipe open for the answer. No path holds a NUL.
+    private const byte EndOfMessage = 0;
+    private const byte Acknowledged = 1;
+
     private static readonly TimeSpan _connectTimeout = TimeSpan.FromMilliseconds(500);
     private static readonly TimeSpan _readTimeout = TimeSpan.FromSeconds(2);
+
+    // Longer than _readTimeout, so a sender queued behind one that stalled is still answered.
+    private static readonly TimeSpan _acknowledgeTimeout = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan _retryDelay = TimeSpan.FromMilliseconds(200);
 
     private readonly CancellationTokenSource _stop = new();
@@ -131,24 +138,36 @@ public sealed class SingleInstance : IDisposable
 
     /// <summary>
     ///     Sends <paramref name="demoPath" /> (or an empty message, to bring the window forward) to the instance
-    ///     listening for <paramref name="configRoot" />. False when none answers.
+    ///     listening for <paramref name="configRoot" />. True only once that instance has acknowledged it.
+    ///     <para>
+    ///         A write that succeeded proves nothing: a socket (macOS, Linux) buffers it for a listener that is
+    ///         exiting or hung, and on Windows an empty one completes before the listener has connected.
+    ///     </para>
     /// </summary>
     public static bool TrySignal(string configRoot, string? demoPath)
     {
         try
         {
-            using NamedPipeClientStream client = new(".", PipeName(configRoot), PipeDirection.Out,
-                PipeOptions.CurrentUserOnly);
+            // Asynchronous, or the timeout could not interrupt a write or read the listener never answers.
+            using NamedPipeClientStream client = new(".", PipeName(configRoot), PipeDirection.InOut,
+                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
             client.Connect(_connectTimeout);
-            byte[] message = Encoding.UTF8.GetBytes(demoPath ?? "");
-            client.Write(message, 0, message.Length);
-            client.Flush();
-            return true;
+            return SendAsync(client, demoPath).GetAwaiter().GetResult();
         }
-        catch (Exception ex) when (ex is TimeoutException or IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is TimeoutException or IOException or UnauthorizedAccessException
+                                       or OperationCanceledException)
         {
             return false;
         }
+    }
+
+    private static async Task<bool> SendAsync(Stream pipe, string? demoPath)
+    {
+        using CancellationTokenSource timeout = new(_acknowledgeTimeout);
+        byte[] message = [.. Encoding.UTF8.GetBytes(demoPath ?? ""), EndOfMessage];
+        await pipe.WriteAsync(message, timeout.Token).ConfigureAwait(false);
+        byte[] answer = new byte[1];
+        return await pipe.ReadAsync(answer, timeout.Token).ConfigureAwait(false) == 1 && answer[0] == Acknowledged;
     }
 
     /// <summary>
@@ -275,7 +294,7 @@ public sealed class SingleInstance : IDisposable
             string? message;
             try
             {
-                await using NamedPipeServerStream server = new(_pipeName, PipeDirection.In, 1,
+                await using NamedPipeServerStream server = new(_pipeName, PipeDirection.InOut, 1,
                     PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
                 await server.WaitForConnectionAsync(stop).ConfigureAwait(false);
                 message = await ReadMessageAsync(server, stop).ConfigureAwait(false);
@@ -330,7 +349,9 @@ public sealed class SingleInstance : IDisposable
         }
     }
 
-    // Up to the sender's close, within a size and a time limit: a sender that never closes is not waited on.
+    // Up to the end mark, within a size and a time limit, then acknowledged. A failed acknowledgement throws, so
+    // the message is dropped here and the sender, which never saw it, sends it again. A close without the mark is
+    // a v0.12 or older sender, which wants no answer.
     private static async Task<string?> ReadMessageAsync(Stream pipe, CancellationToken stop)
     {
         using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
@@ -345,7 +366,13 @@ public sealed class SingleInstance : IDisposable
                 return null;
             }
 
-            received.Write(buffer, 0, read);
+            int end = Array.IndexOf(buffer, EndOfMessage, 0, read);
+            received.Write(buffer, 0, end < 0 ? read : end);
+            if (end >= 0)
+            {
+                await pipe.WriteAsync(new[] { Acknowledged }, timeout.Token).ConfigureAwait(false);
+                break;
+            }
         }
 
         return Encoding.UTF8.GetString(received.GetBuffer(), 0, (int)received.Length);

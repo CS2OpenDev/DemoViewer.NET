@@ -1,6 +1,8 @@
 #region
 
 using System.Diagnostics;
+using System.IO.Pipes;
+using System.Text;
 using DemoViewer.NET.Services.Startup;
 
 #endregion
@@ -71,6 +73,99 @@ public class SingleInstanceTests
 
             await Assert.That(second.HandedOff).IsTrue();
             await Assert.That(await received.Task.WaitAsync(cancellationToken)).IsNull();
+        }
+        finally
+        {
+            Cleanup(root);
+        }
+    }
+
+    private static NamedPipeServerStream RawListener(string root) => new(SingleInstance.PipeName(root),
+        PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+
+    // An instance on its way out can still be connected to. Taking that for a hand-off exits a launch whose
+    // request nobody read.
+    [Test]
+    [Timeout(30_000)]
+    [Arguments(null)]
+    [Arguments("match.dem")]
+    public async Task AListenerThatExitsWithoutReading_IsNotAHandOff(string? demo, CancellationToken cancellationToken)
+    {
+        string root = NewRoot();
+        NamedPipeServerStream leaving = RawListener(root);
+        Task<bool> signal = Task.Run(() => SingleInstance.TrySignal(root, demo), cancellationToken);
+        await Task.Delay(200, cancellationToken);
+        await leaving.DisposeAsync();
+
+        await Assert.That(await signal.WaitAsync(cancellationToken)).IsFalse();
+    }
+
+    [Test]
+    [Timeout(30_000)]
+    [Arguments(null)]
+    [Arguments("match.dem")]
+    public async Task AListenerThatNeverReads_IsGivenUpOn(string? demo, CancellationToken cancellationToken)
+    {
+        string root = NewRoot();
+        await using NamedPipeServerStream hung = RawListener(root);
+
+        bool signalled = await Task.Run(() => SingleInstance.TrySignal(root, demo), cancellationToken)
+            .WaitAsync(cancellationToken);
+
+        await Assert.That(signalled).IsFalse();
+    }
+
+    // Launches arriving while the listener is between two messages, where it has no pipe or is not waiting yet.
+    // At least, not exactly: a sender that gave up just as it was answered sends its request again.
+    [Test]
+    [Timeout(60_000)]
+    public async Task ABurstOfLaunches_IsDeliveredWhole(CancellationToken cancellationToken)
+    {
+        const int Launches = 12;
+        string root = NewRoot();
+        try
+        {
+            using SingleInstance running = SingleInstance.TryAcquire(root)!;
+            int received = 0;
+            running.Listen(_ => Interlocked.Increment(ref received));
+
+            SingleInstanceClaim[] claims = await Task.WhenAll(Enumerable.Range(0, Launches).Select(_ =>
+                Task.Factory.StartNew(() => SingleInstance.Claim(root, null, TimeSpan.FromSeconds(30)),
+                    cancellationToken, TaskCreationOptions.LongRunning, TaskScheduler.Default)));
+            while (Volatile.Read(ref received) < Launches)
+            {
+                await Task.Delay(10, cancellationToken);
+            }
+
+            await Assert.That(claims.All(c => c.HandedOff)).IsTrue();
+        }
+        finally
+        {
+            Cleanup(root);
+        }
+    }
+
+    // v0.12 and older write the path and close, with no end mark and no wait for an answer.
+    [Test]
+    [Timeout(30_000)]
+    public async Task AnOlderVersionsLaunch_IsStillDelivered(CancellationToken cancellationToken)
+    {
+        string root = NewRoot();
+        string demo = Path.Combine(Path.GetTempPath(), "replays", "older.dem");
+        try
+        {
+            using SingleInstance running = SingleInstance.TryAcquire(root)!;
+            TaskCompletionSource<string?> received = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            running.Listen(path => received.TrySetResult(path));
+
+            await using (NamedPipeClientStream older = new(".", SingleInstance.PipeName(root), PipeDirection.Out,
+                             PipeOptions.CurrentUserOnly))
+            {
+                await older.ConnectAsync(cancellationToken);
+                await older.WriteAsync(Encoding.UTF8.GetBytes(demo), cancellationToken);
+            }
+
+            await Assert.That(await received.Task.WaitAsync(cancellationToken)).IsEqualTo(demo);
         }
         finally
         {
