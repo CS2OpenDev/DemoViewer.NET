@@ -91,9 +91,13 @@
 
             0.14.0 is 0.14.0-beta0001 re-stamped: the tag diff is version.json alone, and the
             embedded ShippedRules are byte-identical to rules/, so that bump had nothing to extract.
+
+            0.16.1 cuts lock contention and allocation in the per-pawn digest pipeline. 0.16.0
+            moved the engine to YamlDotNet 18.1.2, so the projects that named the package only to
+            lift it past GHSA-r5w3-c3gf-w53h no longer do. No shipped ruleset changed since 0.15.1.
         -->
-        <PackageVersion Include="CS2DemoKit.Parser" Version="0.15.1" />
-        <PackageVersion Include="CS2DemoKit.Analysis" Version="0.15.1" />
+        <PackageVersion Include="CS2DemoKit.Parser" Version="0.16.1" />
+        <PackageVersion Include="CS2DemoKit.Analysis" Version="0.16.1" />
         <PackageVersion Include="CommunityToolkit.Mvvm" Version="8.4.2" />
         <!-- 3.29.5+ required by Cs2VideoGenerator.Core, and comfortably above the >= 3.27.0 floor
              CS2OpenDev.Protos states as policy. Grpc.Tools is gone: the parser no longer runs
